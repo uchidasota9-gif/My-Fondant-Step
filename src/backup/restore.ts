@@ -90,6 +90,9 @@ export async function readBackupFiles(files: Blob[]): Promise<ParsedBackup> {
   const ids = new Set(parts.map((p) => p.manifest.backupId))
   if (ids.size > 1) throw new BackupError('別々のバックアップのファイルが混ざっています。同じ日時に作成したファイルだけを選んでください')
   const partCount = parts[0].manifest.partCount
+  if (parts.some((p) => p.manifest.partCount !== partCount || p.manifest.part > partCount)) {
+    throw new BackupError('分割されたバックアップの情報が一致しません。ファイルが壊れている可能性があります')
+  }
   const indices = parts.map((p) => p.manifest.part)
   if (new Set(indices).size !== indices.length) throw new BackupError('同じファイルが2回選ばれています')
   const missing: number[] = []

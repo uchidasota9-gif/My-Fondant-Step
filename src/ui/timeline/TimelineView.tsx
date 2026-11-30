@@ -224,8 +224,12 @@ const MemoryRow = memo(function MemoryRow({
         </Link>
       )}
       {reorder &&
-        (item.locked ? (
-          <span className={s.locked} aria-label="ロック中（移動できません）" title="ロック中">
+        (item.unitLocked ? (
+          <span
+            className={s.locked}
+            aria-label={item.locked ? 'ロック中（移動できません）' : '同時期の記録がロック中（移動できません）'}
+            title="ロック中"
+          >
             <Icon name="lock" size={18} />
           </span>
         ) : (

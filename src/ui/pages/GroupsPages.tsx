@@ -208,7 +208,10 @@ export function GroupEditPage() {
   const [form, setForm] = useState<GroupForm | null>(null)
   const [dirty, setDirty] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const initialized = useRef(false)
+  const finishing = useRef(false)
+  const draftTimer = useRef<number | undefined>(undefined)
   const group = id ? archive?.groupById.get(id) : undefined
 
   useEffect(() => {
@@ -219,7 +222,9 @@ export function GroupEditPage() {
       : { name: '', description: '', date: null, frameMode: 'auto', photoIds: [] }
     getDraft(db, draftId).then((draft) => {
       if (draft) {
-        setForm(draft.payload as GroupForm)
+        const payload = draft.payload as GroupForm
+        const photoIds = new Set(archive.snapshot.photos.map((p) => p.id))
+        setForm({ ...payload, photoIds: payload.photoIds.filter((p) => photoIds.has(p)) })
         setDirty(true)
         toast({ message: '入力途中の内容を復元しました' })
       } else setForm(base)
@@ -227,10 +232,17 @@ export function GroupEditPage() {
   }, [archive, id, group, draftId, toast])
 
   useEffect(() => {
-    if (!form || !dirty) return
-    const t = window.setTimeout(() => saveDraft(db, { id: draftId, kind: 'group', payload: form }), 400)
-    return () => window.clearTimeout(t)
+    if (!form || !dirty || finishing.current) return
+    draftTimer.current = window.setTimeout(() => {
+      if (!finishing.current) void saveDraft(db, { id: draftId, kind: 'group', payload: form })
+    }, 400)
+    return () => window.clearTimeout(draftTimer.current)
   }, [form, dirty, draftId])
+
+  const stopAutosave = () => {
+    finishing.current = true
+    window.clearTimeout(draftTimer.current)
+  }
 
   if (!archive) return <p className={e.loading}>読み込んでいます…</p>
   if (id && !group) {
@@ -243,7 +255,7 @@ export function GroupEditPage() {
   }
   if (!form) return <p className={e.loading}>読み込んでいます…</p>
   const update = (patch: Partial<GroupForm>) => {
-    setForm({ ...form, ...patch })
+    setForm((cur) => (cur ? { ...cur, ...patch } : cur))
     setDirty(true)
   }
 
@@ -254,14 +266,24 @@ export function GroupEditPage() {
       if (err) return setError(`期間：${err}`)
     }
     setError(null)
-    const savedId = await saveGroup(db, form, { id, draftId })
-    toast({ message: '保存しました' })
-    navigate(`/groups/${savedId}`, { replace: true })
+    setSaving(true)
+    stopAutosave()
+    try {
+      const savedId = await saveGroup(db, form, { id, draftId })
+      toast({ message: '保存しました' })
+      navigate(`/groups/${savedId}`, { replace: true })
+    } catch (err) {
+      finishing.current = false
+      toast({ message: `保存できませんでした：${(err as Error).message}`, tone: 'error' })
+    } finally {
+      setSaving(false)
+    }
   }
 
   const discard = async () => {
     const ok = await confirm({ title: '入力内容を破棄しますか？', confirmLabel: '破棄する', danger: true })
     if (!ok) return
+    stopAutosave()
     await discardDraft(db, draftId)
     navigate(id ? `/groups/${id}` : '/groups', { replace: true })
   }
@@ -320,6 +342,10 @@ export function GroupEditPage() {
             ownerType="draft"
             ownerId={draftId}
             onChange={(photoIds) => update({ photoIds })}
+            onAdd={(ids) => {
+              setForm((cur) => (cur ? { ...cur, photoIds: [...cur.photoIds, ...ids].slice(-1) } : cur))
+              setDirty(true)
+            }}
           />
         </div>
         {error && <p className={f.error}>{error}</p>}
@@ -327,8 +353,8 @@ export function GroupEditPage() {
           <button type="button" className={f.ghost} onClick={discard}>
             破棄
           </button>
-          <button type="submit" className={f.primary}>
-            保存する
+          <button type="submit" className={f.primary} disabled={saving}>
+            {saving ? '保存しています…' : '保存する'}
           </button>
         </div>
       </form>

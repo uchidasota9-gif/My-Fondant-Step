@@ -28,7 +28,10 @@ export function describeSlot(archive: Archive, slot: Slot): string {
   const prev = slot.prevId ? short(archive, slot.prevId) : null
   const next = slot.nextId ? short(archive, slot.nextId) : null
   const ph = slot.prevHeader
-  if (ph?.kind === 'band') return next ? `${ph.year}〜${(ph.year + 1) % 100}年 冬の帯の先頭（${next}の前）` : `${ph.year}〜${(ph.year + 1) % 100}年 冬の帯`
+  if (ph?.kind === 'band') {
+    const label = `${ph.year}〜${String((ph.year + 1) % 100).padStart(2, '0')}年 冬の帯`
+    return next ? `${label}の先頭（${next}の前）` : label
+  }
   if (ph?.kind === 'year') return next ? `${ph.year}年の最初（${next}の前）` : `${ph.year}年`
   if (prev && next) return `${prev}と${next}の間`
   if (prev) return `${prev}の後`

@@ -46,6 +46,8 @@ export interface LayoutItem {
   unitMembers: Id[]
   isAuto: boolean
   locked: boolean
+  /** 同時期の単位の中にロック中の記録がある（単位ごと動かせない） */
+  unitLocked: boolean
   tieOrder: number
 }
 
@@ -298,6 +300,7 @@ export function computeLayout(memories: LayoutMemory[], relations: OrderRelation
   const order: Id[] = []
   for (const unit of orderedUnits) {
     const memberIds = unit.members.map((m) => m.id)
+    const unitLocked = unit.members.some((m) => m.placement.locked)
     for (const m of unit.members) {
       order.push(m.id)
       items.set(m.id, {
@@ -310,6 +313,7 @@ export function computeLayout(memories: LayoutMemory[], relations: OrderRelation
         unitMembers: memberIds,
         isAuto: m.placement.posKey === null,
         locked: m.placement.locked,
+        unitLocked,
         tieOrder: m.placement.tieOrder,
       })
     }

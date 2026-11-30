@@ -120,7 +120,8 @@ function BackupSection({ lastBackupAt }: { lastBackupAt: string | null }) {
     }
   }
 
-  const markSaved = () => setSetting(db, 'lastBackupAt', new Date().toISOString())
+  // バックアップに含まれるのは「作成」を押した時点のデータなので、その時刻を記録する
+  const markSaved = () => (result ? setSetting(db, 'lastBackupAt', result.createdAt) : Promise.resolve())
 
   const share = async () => {
     if (!result) return
@@ -258,14 +259,16 @@ function RestoreSection() {
       // 計画を立てた後に端末のデータが変わっていても正しく反映されるよう、直前に作り直す
       const fresh = planImport(await readLocalState(db), parsed, mode, policy)
       await applyImport(db, fresh, parsed, { onProgress: (done, total) => setBusy(`写真を書き込んでいます…（${done}/${total}）`) })
-      await cleanupOrphans(db)
-      toast({ message: '復元しました' })
-      reset()
     } catch (e) {
       setError(`復元できませんでした。端末のデータは変更されていません。（${(e as Error).message}）`)
-    } finally {
       setBusy(null)
+      return
     }
+    // ここまでで復元は完了している。後片付けの失敗は復元の失敗ではない
+    await cleanupOrphans(db).catch(() => undefined)
+    toast({ message: '復元しました' })
+    reset()
+    setBusy(null)
   }
 
   const c = parsed?.data

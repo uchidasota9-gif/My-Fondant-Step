@@ -90,6 +90,9 @@ export function MemoryEditPage() {
   const [openListen, setOpenListen] = useState<string | null>(presetMusic)
   const [newGroup, setNewGroup] = useState('')
   const initialized = useRef(false)
+  /** 保存・破棄の処理中は下書きの自動保存を止める（保存後に下書きが復活しないように） */
+  const finishing = useRef(false)
+  const draftTimer = useRef<number | undefined>(undefined)
   const memory = id ? archive?.memoryById.get(id) : undefined
 
   // 初期化：下書きがあれば「続きから／破棄」を選んでもらう
@@ -105,14 +108,20 @@ export function MemoryEditPage() {
 
   // 下書きの自動保存
   useEffect(() => {
-    if (!form || !dirty) return
-    const timer = window.setTimeout(() => {
+    if (!form || !dirty || finishing.current) return
+    draftTimer.current = window.setTimeout(() => {
+      if (finishing.current) return
       saveDraft(db, { id: draftId, kind: 'memory', payload: form }).catch(() =>
         toast({ message: '下書きを保存できませんでした。端末の空き容量を確認してください', tone: 'error' }),
       )
     }, 400)
-    return () => window.clearTimeout(timer)
+    return () => window.clearTimeout(draftTimer.current)
   }, [form, dirty, draftId, toast])
+
+  const stopAutosave = () => {
+    finishing.current = true
+    window.clearTimeout(draftTimer.current)
+  }
 
   const suggestions = useMemo(() => {
     const aff = new Map<string, string>()
@@ -149,7 +158,15 @@ export function MemoryEditPage() {
               type="button"
               className={f.primary}
               onClick={() => {
-                const payload = savedDraft.payload
+                const photoIds = new Set(archive.snapshot.photos.map((p) => p.id))
+                const draft = savedDraft.payload
+                // 下書きの後で削除された曲・グループ・写真は外す
+                const payload: FormState = {
+                  ...draft,
+                  songs: draft.songs.filter((x) => archive.musicById.has(x.musicId)),
+                  groupIds: draft.groupIds.filter((g) => archive.groupById.has(g)),
+                  photoIds: draft.photoIds.filter((p) => photoIds.has(p)),
+                }
                 const needsSong = presetMusic && !payload.songs.some((x) => x.musicId === presetMusic)
                 setForm(needsSong ? { ...payload, songs: [...payload.songs, { musicId: presetMusic, listenedFrom: null }] } : payload)
                 setDirty(true)
@@ -231,6 +248,7 @@ export function MemoryEditPage() {
       }
     }
     setSaving(true)
+    stopAutosave()
     try {
       const input: MemoryInput = { ...form }
       const result = await saveMemory(db, input, { id, draftId, removeRelationIds })
@@ -240,6 +258,7 @@ export function MemoryEditPage() {
       })
       navigate(`/memory/${result.id}`, { replace: true })
     } catch (err) {
+      finishing.current = false
       toast({ message: `保存できませんでした：${(err as Error).message}`, tone: 'error' })
     } finally {
       setSaving(false)
@@ -254,6 +273,7 @@ export function MemoryEditPage() {
       danger: true,
     })
     if (!ok) return
+    stopAutosave()
     await discardDraft(db, draftId)
     navigate(id ? `/memory/${id}` : '/', { replace: true })
   }
@@ -405,6 +425,10 @@ export function MemoryEditPage() {
             photoIds={form.photoIds}
             coverPhotoId={form.coverPhotoId}
             onChange={(photoIds, coverPhotoId) => update({ photoIds, coverPhotoId })}
+            onAdd={(ids) => {
+              setForm((cur) => (cur ? { ...cur, photoIds: [...cur.photoIds, ...ids] } : cur))
+              setDirty(true)
+            }}
             ownerType="draft"
             ownerId={draftId}
           />

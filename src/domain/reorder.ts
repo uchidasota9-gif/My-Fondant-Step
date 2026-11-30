@@ -159,7 +159,8 @@ export function placementsForDrop(
   slot: Slot,
 ): PlacementUpdate[] {
   const moving = layout.items.get(movingId)
-  if (!moving || !slot.enabled || slot.key === null) return []
+  // ロック中の記録（同時期の相手を含む）は動かさない
+  if (!moving || moving.unitLocked || !slot.enabled || slot.key === null) return []
   const key = slot.key
   const members = moving.unitMembers
   const memberSet = new Set(members)

@@ -38,7 +38,8 @@ export function PositionPanel({ archive, memoryId }: { archive: Archive; memoryI
   const item = archive.layout.items.get(memoryId)
   const memory = archive.memoryById.get(memoryId)
   if (!item || !memory) return null
-  const locked = item.locked
+  // 同時期の相手がロック中でも、この記録の位置は変えられない
+  const locked = item.unitLocked
   const members = item.unitMembers
   const isDayish = item.interval[1] - item.interval[0] <= 1
 
@@ -104,7 +105,11 @@ export function PositionPanel({ archive, memoryId }: { archive: Archive; memoryI
         </div>
       )}
 
-      {locked && <p className={s.lockedNote}>ロック中のため、位置は変更できません。</p>}
+      {locked && (
+        <p className={s.lockedNote}>
+          {item.locked ? 'ロック中のため、位置は変更できません。' : '同時期に指定した記録がロック中のため、位置は変更できません。'}
+        </p>
+      )}
 
       {!isDayish && (
         <div className={s.presets} role="group" aria-label="期間内の位置">
@@ -140,15 +145,15 @@ export function PositionPanel({ archive, memoryId }: { archive: Archive; memoryI
         <button
           type="button"
           className={`${f.button} ${f.small}`}
-          aria-pressed={locked}
+          aria-pressed={item.locked}
           onClick={() =>
-            setLocked(db, memoryId, !locked, item.key).then(() =>
-              toast({ message: locked ? 'ロックを解除しました' : 'ロックしました。並び替えで動かなくなります' }),
+            setLocked(db, memoryId, !item.locked, item.key).then(() =>
+              toast({ message: item.locked ? 'ロックを解除しました' : 'ロックしました。並び替えで動かなくなります' }),
             )
           }
         >
-          <Icon name={locked ? 'unlock' : 'lock'} size={16} />
-          {locked ? 'ロック解除' : 'ロック'}
+          <Icon name={item.locked ? 'unlock' : 'lock'} size={16} />
+          {item.locked ? 'ロック解除' : 'ロック'}
         </button>
       </div>
 

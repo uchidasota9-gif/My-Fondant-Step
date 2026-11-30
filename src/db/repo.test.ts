@@ -148,3 +148,26 @@ describe('整合性の維持', () => {
     expect(await db.photoData.count()).toBe(2)
   })
 })
+
+describe('入力中に参照先が削除された場合', () => {
+  it('削除済みのグループ・曲・写真は外して保存でき、代表写真も解除される', async () => {
+    const db = freshDb()
+    const ids = await seedArchive(db)
+    await deleteGroup(db, ids.groupId)
+    await deleteMusic(db, ids.songB)
+    const res = await saveMemory(
+      db,
+      memoryInput({
+        title: '下書きから',
+        songs: [{ musicId: ids.songA, listenedFrom: null }, { musicId: ids.songB, listenedFrom: null }],
+        groupIds: [ids.groupId],
+        photoIds: ['missing-photo'],
+        coverPhotoId: 'missing-photo',
+      }),
+    )
+    const m = (await db.memories.get(res.id))!
+    expect(m.coverPhotoId).toBeNull()
+    expect((await db.memoryMusic.where('memoryId').equals(res.id).toArray()).map((l) => l.musicId)).toEqual([ids.songA])
+    expect(await db.memoryGroups.where('memoryId').equals(res.id).count()).toBe(0)
+  })
+})

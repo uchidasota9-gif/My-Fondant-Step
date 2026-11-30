@@ -199,3 +199,19 @@ describe('想定外の内容を含む ZIP', () => {
     expect(parsed.photoFiles.size).toBe(2)
   })
 })
+
+describe('分割ファイルの整合性', () => {
+  it('分割数の情報が食い違うファイルは拒否する', async () => {
+    const source = freshDb()
+    const ids = await seedArchive(source)
+    for (let i = 0; i < 3; i++) await addPhoto(source, 'memory', ids.m1, fakeImage(200 + i, 4000))
+    const { files } = await createBackup(source, { partLimit: 9000 })
+    expect(files.length).toBeGreaterThan(1)
+    const entries = unzipSync(new Uint8Array(await files[1].arrayBuffer()))
+    const manifest = JSON.parse(new TextDecoder().decode(entries['manifest.json']))
+    manifest.partCount = files.length + 1
+    entries['manifest.json'] = strToU8(JSON.stringify(manifest))
+    const tampered = new File([zipSync(entries) as Uint8Array<ArrayBuffer>], files[1].name)
+    await expect(readBackupFiles([files[0], tampered, ...files.slice(2)])).rejects.toThrow(/一致しません/)
+  })
+})

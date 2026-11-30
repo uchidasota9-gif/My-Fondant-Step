@@ -288,6 +288,7 @@ function SongEditSheet({ music, onClose }: { music: Music; onClose: () => void }
           ownerType="music"
           ownerId={music.id}
           onChange={(ids) => setOwnerPhotos(db, 'music', music.id, ids)}
+          onAdd={(ids) => setOwnerPhotos(db, 'music', music.id, ids.slice(-1))}
         />
       </div>
     </Sheet>

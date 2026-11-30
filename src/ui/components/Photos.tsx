@@ -43,6 +43,7 @@ export function PhotoEditor({
   photoIds,
   coverPhotoId,
   onChange,
+  onAdd,
   ownerType,
   ownerId,
   max,
@@ -51,6 +52,8 @@ export function PhotoEditor({
   photoIds: string[]
   coverPhotoId: string | null
   onChange: (photoIds: string[], coverPhotoId: string | null) => void
+  /** 追加した写真の ID（処理に時間がかかるため、親の最新の状態に追記すること） */
+  onAdd: (photoIds: string[]) => void
   /** 新しく追加する写真の所有者（入力途中は下書き） */
   ownerType: PhotoOwnerType
   ownerId: string
@@ -71,7 +74,7 @@ export function PhotoEditor({
     const { ids, failed } = await importPhotos(files, ownerType, ownerId, (done, total) => setProgress({ done, total }))
     setProgress(null)
     if (input.current) input.current.value = ''
-    if (ids.length) onChange([...photoIds, ...ids], coverPhotoId)
+    if (ids.length) onAdd(ids)
     if (failed) toast({ message: `${failed}枚の写真を読み込めませんでした`, tone: 'error' })
   }
 

@@ -215,3 +215,22 @@ describe('1つ上へ・下へ', () => {
     expect(slots.find((s) => s.prevId === 'c')!.reason).toBe('date')
   })
 })
+
+describe('ロックと同時期', () => {
+  it('同時期の相手がロック中なら、単位ごと動かせない', async () => {
+    const { placementsForDrop } = await import('./reorder')
+    const a = mem('a', { start: { p: 'month', y: 2024, m: 4 } })
+    const b = mem('b', { start: { p: 'month', y: 2024, m: 4 } })
+    b.placement.locked = true
+    const c = mem('c', day(2024, 4, 28))
+    const ms = [a, b, c]
+    const relations = [{ id: 's', aId: 'a', bId: 'b', type: 'same' as const, createdAt: '2026-03-01T00:00:00.000Z' }]
+    const layout = computeLayout(ms, relations)
+    expect(layout.items.get('a')!.unitLocked).toBe(true)
+    expect(layout.items.get('a')!.locked).toBe(false)
+    const rows = buildRows(layout)
+    const slot = computeSlots(rows, layout, 'a').find((s) => s.prevId === 'c')!
+    const placements = new Map(ms.map((m) => [m.id, m.placement]))
+    expect(placementsForDrop(layout, placements, 'a', slot)).toEqual([])
+  })
+})

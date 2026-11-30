@@ -108,7 +108,8 @@ export async function saveMemory(
         positionReset = true
       }
     }
-    const photoIds = input.photoIds
+    // 写真：下書きの写真をこの思い出のものにし、外された写真は削除する（実際に残った写真だけを使う）
+    const keptPhotoIds = await adoptPhotos(db, 'memory', id, input.photoIds, opts.draftId)
     const memory: Memory = {
       id,
       title: input.title.trim(),
@@ -120,18 +121,21 @@ export async function saveMemory(
       place: input.place.trim(),
       situation: input.situation,
       placement,
-      coverPhotoId: input.coverPhotoId && photoIds.includes(input.coverPhotoId) ? input.coverPhotoId : null,
+      coverPhotoId: input.coverPhotoId && keptPhotoIds.includes(input.coverPhotoId) ? input.coverPhotoId : null,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     }
     await db.memories.put(memory)
 
-    // 曲との関連（同じ曲は1つの思い出に1回まで）
+    // 曲との関連（同じ曲は1つの思い出に1回まで。入力中に削除された曲は外す）
     const oldSongLinks = await db.memoryMusic.where('memoryId').equals(id).toArray()
+    const existingMusic = new Set(
+      (await db.music.bulkGet(input.songs.map((s) => s.musicId))).filter((m) => m !== undefined).map((m) => m.id),
+    )
     const seenMusic = new Set<string>()
     const songLinks: MemoryMusic[] = []
     input.songs.forEach((s) => {
-      if (seenMusic.has(s.musicId)) return
+      if (seenMusic.has(s.musicId) || !existingMusic.has(s.musicId)) return
       seenMusic.add(s.musicId)
       const old = oldSongLinks.find((l) => l.musicId === s.musicId)
       songLinks.push({
@@ -143,16 +147,14 @@ export async function saveMemory(
         createdAt: old?.createdAt ?? now,
       })
     })
-    const musicExists = await db.music.bulkGet(songLinks.map((l) => l.musicId))
-    if (musicExists.some((m) => !m)) throw new Error('追加しようとした曲が見つかりません')
     await db.memoryMusic.bulkDelete(oldSongLinks.filter((l) => !seenMusic.has(l.musicId)).map((l) => l.id))
     await db.memoryMusic.bulkPut(songLinks)
 
-    // グループとの関連
+    // グループとの関連（入力中に削除されたグループは外す）
     const oldGroupLinks = await db.memoryGroups.where('memoryId').equals(id).toArray()
-    const groupIds = [...new Set(input.groupIds)]
-    const groupsExist = await db.groups.bulkGet(groupIds)
-    if (groupsExist.some((g) => !g)) throw new Error('所属させようとしたグループが見つかりません')
+    const groupIds = (await db.groups.bulkGet([...new Set(input.groupIds)]))
+      .filter((g) => g !== undefined)
+      .map((g) => g.id)
     await db.memoryGroups.bulkDelete(oldGroupLinks.filter((l) => !groupIds.includes(l.groupId)).map((l) => l.id))
     await db.memoryGroups.bulkPut(
       groupIds.map((groupId) => {
@@ -160,9 +162,6 @@ export async function saveMemory(
         return { id: old?.id ?? newId(), memoryId: id, groupId, createdAt: old?.createdAt ?? now }
       }),
     )
-
-    // 写真：下書きの写真をこの思い出のものにし、外された写真は削除する
-    await adoptPhotos(db, 'memory', id, photoIds, opts.draftId)
 
     if (opts.removeRelationIds?.length) await db.relations.bulkDelete(opts.removeRelationIds)
     if (opts.draftId) await db.drafts.delete(opts.draftId)
@@ -178,7 +177,7 @@ async function adoptPhotos(
   ownerId: string,
   photoIds: string[],
   draftId?: string,
-): Promise<void> {
+): Promise<string[]> {
   const current = await db.photos.where('[ownerType+ownerId]').equals([ownerType, ownerId]).toArray()
   const drafted = draftId ? await db.photos.where('[ownerType+ownerId]').equals(['draft', draftId]).toArray() : []
   const candidates = new Map([...current, ...drafted].map((p) => [p.id, p]))
@@ -192,6 +191,7 @@ async function adoptPhotos(
   await db.photos.bulkDelete(removed)
   await db.photoData.bulkDelete(removed)
   await db.photos.bulkPut(keep)
+  return keep.map((p) => p.id)
 }
 
 export async function deleteMemory(db: ArchiveDB, id: string): Promise<void> {
@@ -375,19 +375,18 @@ export async function saveGroup(
   await db.transaction('rw', [...db.dataTables, db.photoData, db.drafts, db.settings], async () => {
     const existing = opts.id ? await db.groups.get(opts.id) : undefined
     if (opts.id && !existing) throw new Error('グループが見つかりません')
-    const photoIds = input.photoIds.slice(0, 1)
+    const keptPhotoIds = await adoptPhotos(db, 'group', id, input.photoIds.slice(0, 1), opts.draftId)
     const group: PeriodGroup = {
       id,
       name: input.name.trim(),
       description: input.description,
       date: input.date ? normalizeFuzzyDate(input.date) : null,
-      coverPhotoId: photoIds[0] ?? null,
+      coverPhotoId: keptPhotoIds[0] ?? null,
       frameMode: input.frameMode,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     }
     await db.groups.put(group)
-    await adoptPhotos(db, 'group', id, photoIds, opts.draftId)
     if (opts.memberIds) await addMembersInTx(db, id, opts.memberIds)
     if (opts.draftId) await db.drafts.delete(opts.draftId)
     await markChanged(db)
