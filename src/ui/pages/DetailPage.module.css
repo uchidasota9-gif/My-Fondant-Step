@@ -1,0 +1,187 @@
+.loading {
+  padding: 40px var(--page-x);
+  color: var(--graphite);
+}
+
+.content {
+  padding: 22px var(--page-x) 40px;
+}
+
+.date {
+  font-size: 13px;
+  color: var(--graphite);
+  letter-spacing: 0.03em;
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.title {
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin-bottom: 22px;
+}
+
+.body {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  line-height: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-bottom: 24px;
+}
+
+.noBody,
+.none {
+  font-size: 14px;
+  color: var(--pencil);
+  margin-bottom: 20px;
+}
+
+.facts {
+  margin: 0 0 8px;
+  display: grid;
+  border-top: 1px solid var(--hairline);
+}
+
+.facts div {
+  display: grid;
+  grid-template-columns: 4em 1fr;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 14px;
+}
+
+.facts dt {
+  color: var(--graphite);
+  font-size: 13px;
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.pre {
+  white-space: pre-wrap;
+}
+
+.section {
+  margin-top: 30px;
+}
+
+.sectionTitle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--graphite);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ink);
+  margin-bottom: 10px;
+}
+
+.songs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.songItem {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.songLink {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 0;
+  text-decoration: none;
+}
+
+.songText {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+
+.songTitle {
+  font-size: 15px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.songArtist {
+  font-size: 12.5px;
+  color: var(--graphite);
+}
+
+.listen {
+  font-size: 12px;
+  color: var(--accent);
+  margin-top: 2px;
+}
+
+.dangerZone {
+  margin-top: 48px;
+  padding-top: 20px;
+  border-top: 1px solid var(--hairline);
+}
+
+/* 曲・グループの詳細 */
+.hero {
+  display: flex;
+  gap: 18px;
+  align-items: flex-end;
+  margin-bottom: 18px;
+}
+
+.heroText {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.heroTitle {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.heroSub {
+  font-size: 14px;
+  color: var(--graphite);
+}
+
+.heroMeta {
+  font-size: 12px;
+  color: var(--pencil);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.groupCover {
+  margin: 0 calc(-1 * var(--page-x)) 18px;
+  aspect-ratio: 16 / 9;
+  width: calc(100% + 2 * var(--page-x));
+  border-radius: 0;
+}

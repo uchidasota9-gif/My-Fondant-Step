@@ -1,0 +1,100 @@
+.page {
+  padding: 18px var(--page-x) 40px;
+}
+
+.loading {
+  padding: 40px var(--page-x);
+  color: var(--graphite);
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.title {
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.lead {
+  font-size: 13px;
+  color: var(--graphite);
+  margin: 6px 0 16px;
+}
+
+.controls {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.empty {
+  font-size: 14px;
+  color: var(--graphite);
+  padding: 28px 0;
+  line-height: 1.8;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list li {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  text-decoration: none;
+}
+
+.rowText {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.rowTitle {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rowSub {
+  font-size: 13px;
+  color: var(--ink-soft);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rowMeta {
+  font-size: 11.5px;
+  color: var(--pencil);
+}
+
+.groupThumb {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-m);
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--accent-wash);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-family: var(--font-serif);
+  font-size: 20px;
+}

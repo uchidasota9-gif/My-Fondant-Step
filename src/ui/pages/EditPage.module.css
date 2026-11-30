@@ -1,0 +1,140 @@
+.loading {
+  padding: 40px var(--page-x);
+  color: var(--graphite);
+}
+
+.form {
+  padding: 16px var(--page-x) 0;
+}
+
+.autosave {
+  font-size: 11px;
+  color: var(--pencil);
+  margin-bottom: 12px;
+}
+
+.songs {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.song {
+  border-bottom: 1px solid var(--hairline);
+  padding: 10px 0;
+  display: grid;
+  gap: 6px;
+}
+
+.songRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.songText {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+
+.songTitle {
+  font-size: 15px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.main {
+  font-size: 10px;
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+
+.songArtist {
+  font-size: 12px;
+  color: var(--graphite);
+}
+
+.songTools {
+  display: flex;
+  gap: 2px;
+}
+
+.songTools button {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  color: var(--graphite);
+  border-radius: 50%;
+}
+
+.listenToggle {
+  justify-self: start;
+  border: none;
+  background: none;
+  padding: 4px 0 4px 52px;
+  font-size: 13px;
+  color: var(--accent);
+  min-height: 32px;
+  text-align: left;
+}
+
+.listen {
+  margin-left: 52px;
+  padding: 10px 12px;
+  border-radius: var(--radius-m);
+  background: var(--fog);
+  display: grid;
+  gap: 8px;
+}
+
+.footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 24px calc(-1 * var(--page-x)) 0;
+  padding: 10px var(--page-x) calc(10px + var(--safe-bottom));
+  background: rgb(255 255 255 / 0.96);
+  border-top: 1px solid var(--hairline);
+}
+
+.footer button[type='submit'] {
+  flex: 1;
+  max-width: 260px;
+}
+
+.draftAsk {
+  padding: 40px var(--page-x);
+  display: grid;
+  gap: 14px;
+}
+
+.draftTitle {
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.draftText {
+  font-size: 14px;
+  color: var(--ink-soft);
+  line-height: 1.8;
+}
+
+.draftActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}

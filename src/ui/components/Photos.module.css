@@ -1,0 +1,134 @@
+.grid {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.cell {
+  position: relative;
+  aspect-ratio: 1;
+}
+
+.thumb {
+  width: 100%;
+  height: 100%;
+}
+
+.coverMark {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.92);
+  color: var(--ink);
+}
+
+.tools {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.tools button {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: rgb(255 255 255 / 0.92);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin: 0 calc(-1 * var(--page-x)) 22px;
+}
+
+.gallery button {
+  border: none;
+  padding: 0;
+  background: none;
+}
+
+.galleryHero {
+  grid-column: 1 / -1;
+  aspect-ratio: 4 / 3;
+}
+
+.galleryItem {
+  aspect-ratio: 1;
+}
+
+.galleryImg {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: #0e0e0e;
+  color: #f2f2f2;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+}
+
+.lightboxBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 8px 8px 18px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lightboxBar button,
+.lightboxNav button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+}
+
+.lightboxNav button:disabled {
+  opacity: 0.25;
+}
+
+.lightboxStage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lightboxStage img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.lightboxNav {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 8px 10px;
+}

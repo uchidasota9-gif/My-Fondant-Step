@@ -1,0 +1,43 @@
+.notices {
+  display: grid;
+  gap: 8px;
+  padding: 12px var(--page-x) 0;
+}
+
+.notice {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 12px;
+  background: var(--accent-wash);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+
+.notice button,
+.notice a {
+  justify-self: start;
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 13px;
+  color: var(--accent);
+  min-height: 32px;
+}
+
+.noticeActions {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+}
+
+.noticeActions a {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.noticeActions button {
+  color: var(--graphite);
+}

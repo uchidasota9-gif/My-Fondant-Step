@@ -1,0 +1,337 @@
+/** 期間グループの一覧・詳細・作成と編集 */
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { db } from '../../db/db'
+import { addGroupMembers, deleteGroup, discardDraft, getDraft, removeGroupMember, saveDraft, saveGroup } from '../../db/repo'
+import { formatFuzzyDate, type FuzzyDate, validateFuzzyDate } from '../../domain/fuzzyDate'
+import type { FrameMode } from '../../domain/types'
+import { useFeedback } from '../components/Feedback'
+import { defaultDate, FuzzyDateInput } from '../components/FuzzyDateInput'
+import { Icon } from '../components/Icon'
+import { PhotoThumb } from '../components/Media'
+import { MemoryListItem } from '../components/MemoryListItem'
+import { PageHeader } from '../components/PageHeader'
+import { MemoryPicker } from '../components/Pickers'
+import { PhotoEditor } from '../components/Photos'
+import { useArchive } from '../state/archive'
+import f from '../styles/forms.module.css'
+import d from './DetailPage.module.css'
+import e from './EditPage.module.css'
+import s from './ListPage.module.css'
+
+const FRAME_LABEL: Record<FrameMode, string> = {
+  prefer: '枠を優先',
+  auto: '自動',
+  label: 'ラベルのみ',
+}
+
+const FRAME_HELP: Record<FrameMode, string> = {
+  prefer: '連続する記録を、他のグループより優先して枠で囲みます',
+  auto: '枠が重なりすぎない範囲で、連続する記録を枠で囲みます',
+  label: '枠は描かず、カードに小さなラベルだけを表示します',
+}
+
+export function GroupsPage() {
+  const archive = useArchive()
+  if (!archive) return <p className={s.loading}>読み込んでいます…</p>
+  const groups = [...archive.snapshot.groups].sort((a, b) => {
+    const first = (gid: string) => {
+      const set = new Set((archive.membersByGroup.get(gid) ?? []).map((l) => l.memoryId))
+      const idx = archive.layout.order.findIndex((id) => set.has(id))
+      return idx === -1 ? Infinity : idx
+    }
+    return first(a.id) - first(b.id)
+  })
+  return (
+    <div className={s.page}>
+      <div className={s.head}>
+        <h1 className={s.title}>期間グループ</h1>
+        <Link to="/groups/new" className={`${f.primary} ${f.small}`}>
+          <Icon name="plus" size={16} />
+          作成
+        </Link>
+      </div>
+      <p className={s.lead}>「高校時代」「部活」など、日付の近さとは別の、自分にとっての時期のまとまりです。</p>
+      {groups.length === 0 ? (
+        <p className={s.empty}>まだグループがありません。思い出の入力画面からも作成できます。</p>
+      ) : (
+        <ul className={s.list}>
+          {groups.map((g) => {
+            const count = archive.membersByGroup.get(g.id)?.length ?? 0
+            const cover = g.coverPhotoId ? archive.snapshot.photos.find((p) => p.id === g.coverPhotoId) : null
+            return (
+              <li key={g.id}>
+                <Link to={`/groups/${g.id}`} className={s.row}>
+                  {cover ? <PhotoThumb photo={cover} size={56} /> : <span className={s.groupThumb}>{g.name.slice(0, 1)}</span>}
+                  <span className={s.rowText}>
+                    <span className={s.rowTitle}>{g.name}</span>
+                    {g.description && <span className={s.rowSub}>{g.description}</span>}
+                    <span className={s.rowMeta}>
+                      {[g.date && formatFuzzyDate(g.date), `思い出 ${count}件`, FRAME_LABEL[g.frameMode]].filter(Boolean).join('　')}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+export function GroupDetailPage() {
+  const { id = '' } = useParams()
+  const archive = useArchive()
+  const navigate = useNavigate()
+  const { toast, confirm } = useFeedback()
+  const [picker, setPicker] = useState(false)
+  if (!archive) return <p className={d.loading}>読み込んでいます…</p>
+  const group = archive.groupById.get(id)
+  if (!group) {
+    return (
+      <div>
+        <PageHeader fallback="/groups" />
+        <p className={d.loading}>このグループは見つかりません（削除された可能性があります）。</p>
+      </div>
+    )
+  }
+  const memberIds = new Set((archive.membersByGroup.get(id) ?? []).map((l) => l.memoryId))
+  const members = archive.layout.order.filter((mid) => memberIds.has(mid)).map((mid) => archive.memoryById.get(mid)!)
+  const cover = group.coverPhotoId ? archive.snapshot.photos.find((p) => p.id === group.coverPhotoId) : null
+
+  const remove = async () => {
+    const ok = await confirm({
+      title: `「${group.name}」を削除しますか？`,
+      message: `グループと写真が削除されます。所属していた思い出${members.length}件は削除されません。`,
+      confirmLabel: '削除する',
+      danger: true,
+    })
+    if (!ok) return
+    await deleteGroup(db, id)
+    toast({ message: 'グループを削除しました' })
+    navigate('/groups', { replace: true })
+  }
+
+  return (
+    <article>
+      <PageHeader
+        fallback="/groups"
+        actions={
+          <Link to={`/groups/${id}/edit`} className={`${f.button} ${f.small}`}>
+            編集
+          </Link>
+        }
+      />
+      <div className={d.content}>
+        {cover && <PhotoThumb photo={cover} variant="full" className={d.groupCover} />}
+        {group.date && <p className={d.date}>{formatFuzzyDate(group.date)}</p>}
+        <h1 className={d.title}>{group.name}</h1>
+        {group.description && <div className={d.body}>{group.description}</div>}
+        <p className={d.heroMeta}>タイムラインでの表示：{FRAME_LABEL[group.frameMode]}</p>
+        <div className={d.actions}>
+          <Link
+            to={`/?group=${id}${members[0] ? `&focus=${members[0].id}` : ''}`}
+            className={`${f.primary} ${f.small}`}
+          >
+            タイムラインで見る
+          </Link>
+          <button type="button" className={`${f.button} ${f.small}`} onClick={() => setPicker(true)}>
+            思い出を追加
+          </button>
+        </div>
+        <section className={d.section}>
+          <h2 className={d.sectionTitle}>思い出（{members.length}）</h2>
+          {members.length === 0 ? (
+            <p className={d.none}>まだ思い出がありません。</p>
+          ) : (
+            <ul className={d.list}>
+              {members.map((m) => (
+                <MemoryListItem
+                  key={m.id}
+                  memory={m}
+                  trailing={
+                    <button
+                      type="button"
+                      className={`${f.ghost} ${f.small}`}
+                      onClick={async () => {
+                        await removeGroupMember(db, id, m.id)
+                        toast({
+                          message: 'グループから外しました（思い出は残っています）',
+                          action: { label: '元に戻す', onClick: () => addGroupMembers(db, id, [m.id]) },
+                        })
+                      }}
+                    >
+                      外す
+                    </button>
+                  }
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+        <div className={d.dangerZone}>
+          <button type="button" className={f.danger} onClick={remove}>
+            このグループを削除
+          </button>
+        </div>
+      </div>
+      <MemoryPicker
+        open={picker}
+        onClose={() => setPicker(false)}
+        title={`「${group.name}」に追加する思い出`}
+        multiple
+        excludeIds={[...memberIds]}
+        onPick={async (ids) => {
+          const added = await addGroupMembers(db, id, ids)
+          toast({ message: `${added}件を追加しました` })
+        }}
+      />
+    </article>
+  )
+}
+
+interface GroupForm {
+  name: string
+  description: string
+  date: FuzzyDate | null
+  frameMode: FrameMode
+  photoIds: string[]
+}
+
+export function GroupEditPage() {
+  const { id } = useParams()
+  const archive = useArchive()
+  const navigate = useNavigate()
+  const { toast, confirm } = useFeedback()
+  const draftId = id ? `group:edit:${id}` : 'group:new'
+  const [form, setForm] = useState<GroupForm | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const initialized = useRef(false)
+  const group = id ? archive?.groupById.get(id) : undefined
+
+  useEffect(() => {
+    if (!archive || initialized.current || (id && !group)) return
+    initialized.current = true
+    const base: GroupForm = group
+      ? { name: group.name, description: group.description, date: group.date, frameMode: group.frameMode, photoIds: group.coverPhotoId ? [group.coverPhotoId] : [] }
+      : { name: '', description: '', date: null, frameMode: 'auto', photoIds: [] }
+    getDraft(db, draftId).then((draft) => {
+      if (draft) {
+        setForm(draft.payload as GroupForm)
+        setDirty(true)
+        toast({ message: '入力途中の内容を復元しました' })
+      } else setForm(base)
+    })
+  }, [archive, id, group, draftId, toast])
+
+  useEffect(() => {
+    if (!form || !dirty) return
+    const t = window.setTimeout(() => saveDraft(db, { id: draftId, kind: 'group', payload: form }), 400)
+    return () => window.clearTimeout(t)
+  }, [form, dirty, draftId])
+
+  if (!archive) return <p className={e.loading}>読み込んでいます…</p>
+  if (id && !group) {
+    return (
+      <div>
+        <PageHeader fallback="/groups" />
+        <p className={e.loading}>このグループは見つかりません。</p>
+      </div>
+    )
+  }
+  if (!form) return <p className={e.loading}>読み込んでいます…</p>
+  const update = (patch: Partial<GroupForm>) => {
+    setForm({ ...form, ...patch })
+    setDirty(true)
+  }
+
+  const submit = async () => {
+    if (!form.name.trim()) return setError('グループ名を入力してください')
+    if (form.date) {
+      const err = validateFuzzyDate(form.date)
+      if (err) return setError(`期間：${err}`)
+    }
+    setError(null)
+    const savedId = await saveGroup(db, form, { id, draftId })
+    toast({ message: '保存しました' })
+    navigate(`/groups/${savedId}`, { replace: true })
+  }
+
+  const discard = async () => {
+    const ok = await confirm({ title: '入力内容を破棄しますか？', confirmLabel: '破棄する', danger: true })
+    if (!ok) return
+    await discardDraft(db, draftId)
+    navigate(id ? `/groups/${id}` : '/groups', { replace: true })
+  }
+
+  return (
+    <div>
+      <PageHeader title={id ? 'グループを編集' : 'グループを作成'} fallback="/groups" />
+      <form
+        className={e.form}
+        onSubmit={(ev) => {
+          ev.preventDefault()
+          submit()
+        }}
+      >
+        <label className={f.field}>
+          <span className={f.label}>
+            グループ名 <span className={f.required}>必須</span>
+          </span>
+          <input className={`${f.input} ${f.titleInput}`} value={form.name} onChange={(ev) => update({ name: ev.target.value })} placeholder="例：高校時代" maxLength={100} />
+        </label>
+        <label className={f.field}>
+          <span className={f.label}>説明</span>
+          <textarea className={f.textarea} value={form.description} onChange={(ev) => update({ description: ev.target.value })} rows={4} />
+        </label>
+        <div className={f.field}>
+          <label className={f.check}>
+            <input type="checkbox" checked={form.date !== null} onChange={(ev) => update({ date: ev.target.checked ? defaultDate() : null })} />
+            期間を記録する（任意）
+          </label>
+          {form.date && <FuzzyDateInput value={form.date} onChange={(date) => update({ date })} showPlacement={false} />}
+          <p className={f.hint}>グループの期間は参考情報です。思い出の日付や並び順には影響しません。</p>
+        </div>
+        <fieldset className={f.field} style={{ border: 'none', padding: 0, margin: '0 0 20px' }}>
+          <legend className={f.label} style={{ marginBottom: 6 }}>
+            タイムラインでの表示
+          </legend>
+          {(['prefer', 'auto', 'label'] as const).map((mode) => (
+            <label key={mode} className={f.check} style={{ alignItems: 'flex-start', marginBottom: 6 }}>
+              <input type="radio" name="frameMode" checked={form.frameMode === mode} onChange={() => update({ frameMode: mode })} />
+              <span>
+                {FRAME_LABEL[mode]}
+                <span className={f.hint} style={{ display: 'block' }}>
+                  {FRAME_HELP[mode]}
+                </span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        <div className={f.field}>
+          <span className={f.label}>グループ写真（任意）</span>
+          <PhotoEditor
+            photoIds={form.photoIds}
+            coverPhotoId={null}
+            allowCover={false}
+            max={1}
+            ownerType="draft"
+            ownerId={draftId}
+            onChange={(photoIds) => update({ photoIds })}
+          />
+        </div>
+        {error && <p className={f.error}>{error}</p>}
+        <div className={e.footer}>
+          <button type="button" className={f.ghost} onClick={discard}>
+            破棄
+          </button>
+          <button type="submit" className={f.primary}>
+            保存する
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}

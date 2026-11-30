@@ -1,0 +1,159 @@
+/*
+ * Fondant Step — 全体のスタイルと季節テーマ。
+ * 白を基調としたモノトーン。季節は CSS 変数（軸・点・罫線・帯・枠の色味）だけを変える。
+ */
+
+:root {
+  /* 基本色 */
+  --paper: #ffffff;
+  --ink: #1b1b1b;
+  --ink-soft: #3c3c3c;
+  --graphite: #6d6d6d;
+  --pencil: #9a9a9a;
+  --hairline: #e6e6e6;
+  --fog: #f6f6f6;
+  --danger: #a63d32;
+  --danger-wash: #fbefed;
+
+  /* 季節（既定は秋。data-season で上書き） */
+  --accent: #9c6b43;
+  --accent-soft: #c9a17d;
+  --accent-wash: #faf5ef;
+  --accent-line: #e8dccf;
+
+  /* 書体 */
+  --font-numeral: 'Cormorant Garamond', 'Hiragino Mincho ProN', 'Yu Mincho', serif;
+  --font-serif: 'Hiragino Mincho ProN', 'Hiragino Mincho Pro', 'Yu Mincho', YuMincho, 'Noto Serif JP', 'Noto Serif CJK JP', serif;
+  --font-sans: system-ui, -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', sans-serif;
+
+  /* 寸法 */
+  --page-x: 18px;
+  --axis-x: 40px;
+  --card-x: 58px;
+  --radius-s: 4px;
+  --radius-m: 8px;
+  --nav-h: 92px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  color-scheme: light;
+}
+
+:root[data-season='spring'] {
+  --accent: #b5707f;
+  --accent-soft: #e2b6bf;
+  --accent-wash: #fdf6f7;
+  --accent-line: #f1dde1;
+}
+:root[data-season='summer'] {
+  --accent: #4f81a8;
+  --accent-soft: #a8c6dd;
+  --accent-wash: #f4f8fb;
+  --accent-line: #d9e6f0;
+}
+:root[data-season='autumn'] {
+  --accent: #9c6b43;
+  --accent-soft: #c9a17d;
+  --accent-wash: #faf5ef;
+  --accent-line: #ebdfd2;
+}
+:root[data-season='winter'] {
+  --accent: #6f7780;
+  --accent-soft: #b4bac1;
+  --accent-wash: #f5f6f7;
+  --accent-line: #e1e4e7;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  background: var(--paper);
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+body.is-dragging {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: grabbing;
+}
+
+body.has-sheet {
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+/* iOS で入力時に拡大されないよう、入力欄は 16px 以上 */
+input,
+select,
+textarea {
+  font-size: 16px;
+}
+
+button {
+  cursor: pointer;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

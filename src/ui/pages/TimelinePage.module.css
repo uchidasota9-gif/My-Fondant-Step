@@ -1,0 +1,148 @@
+.page {
+  min-height: 60vh;
+}
+
+.loading {
+  padding: 40px var(--page-x);
+  color: var(--graphite);
+}
+
+.toolbar {
+  position: sticky;
+  top: calc(var(--nav-h) + var(--safe-top));
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px var(--page-x);
+  background: rgb(255 255 255 / 0.94);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.toolbar[data-reorder] {
+  background: var(--accent-wash);
+  border-bottom-color: var(--accent-line);
+}
+
+.count {
+  flex: 1;
+  text-align: center;
+  font-size: 12px;
+  color: var(--pencil);
+}
+
+.modeText {
+  flex: 1;
+  display: grid;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.modeHint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--graphite);
+}
+
+.groupBar {
+  position: sticky;
+  top: calc(var(--nav-h) + var(--safe-top) + 51px);
+  z-index: 14;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px 4px var(--page-x);
+  background: var(--accent-wash);
+  border-bottom: 1px solid var(--accent-line);
+}
+
+.groupName {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  font-family: var(--font-serif);
+  font-size: 14px;
+}
+
+.groupCount {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--graphite);
+}
+
+.empty {
+  padding: 56px var(--page-x) 40px;
+  max-width: 36em;
+}
+
+.emptyTitle {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+
+.emptyText {
+  font-size: 14px;
+  color: var(--graphite);
+  line-height: 1.8;
+  margin-bottom: 24px;
+}
+
+.emptyActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jumpList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.jumpList li {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.jumpList button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  border: none;
+  background: transparent;
+  padding: 10px 2px;
+  min-height: 48px;
+  text-align: left;
+}
+
+.jumpYear {
+  font-family: var(--font-numeral);
+  font-size: 26px;
+  font-weight: 300;
+  line-height: 1;
+}
+
+.jumpBand {
+  font-family: var(--font-serif);
+  font-size: 14px;
+  color: var(--graphite);
+  padding-left: 12px;
+}
+
+.jumpCount {
+  font-size: 12px;
+  color: var(--pencil);
+}
+
+.jumpHeading {
+  font-size: 13px;
+  color: var(--graphite);
+  font-weight: 400;
+  margin: 20px 0 4px;
+}

@@ -1,0 +1,150 @@
+/**
+ * 曲検索。サービスを差し替え・追加できるよう SongSearchProvider で抽象化する。
+ * 現在の実装：Apple iTunes Search API（キー不要・日本のストアで検索）。
+ *
+ * Apple の条件に従い、ジャケット画像は URL を表示に使うだけで端末には保存しない。
+ */
+import * as z from 'zod/mini'
+import type { MusicInput } from '../db/repo'
+
+export interface SongCandidate {
+  trackId: number
+  title: string
+  artist: string
+  album: string
+  artworkUrl: string | null
+  trackViewUrl: string | null
+  releaseDate: string | null
+}
+
+export type SearchErrorKind = 'offline' | 'rateLimited' | 'failed'
+
+export class SongSearchError extends Error {
+  readonly kind: SearchErrorKind
+  constructor(kind: SearchErrorKind, message: string) {
+    super(message)
+    this.kind = kind
+  }
+}
+
+export interface SongSearchProvider {
+  readonly name: string
+  search(term: string, signal?: AbortSignal): Promise<SongCandidate[]>
+}
+
+const ENDPOINT = 'https://itunes.apple.com/search'
+/** Apple の目安（約20回/分）を超えないための最小間隔 */
+const MIN_INTERVAL_MS = 3000
+
+const trackSchema = z.object({
+  kind: z.optional(z.string()),
+  trackId: z.int(),
+  trackName: z.string(),
+  artistName: z.string(),
+  collectionName: z.optional(z.string()),
+  artworkUrl100: z.optional(z.string()),
+  trackViewUrl: z.optional(z.string()),
+  releaseDate: z.optional(z.string()),
+})
+const responseSchema = z.object({ results: z.array(z.unknown()) })
+
+/** 想定したドメインの https URL だけを受け入れる */
+export function safeUrl(value: string | undefined | null, allowedHost: (host: string) => boolean): string | null {
+  if (!value) return null
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && allowedHost(url.hostname) ? url.toString() : null
+  } catch {
+    return null
+  }
+}
+
+export const isArtworkHost = (h: string) => h.endsWith('.mzstatic.com')
+export const isAppleMusicHost = (h: string) => h === 'music.apple.com' || h === 'itunes.apple.com'
+
+/** ジャケット画像 URL のサイズを変える（例：100x100bb → 300x300bb） */
+export function artworkAt(url: string | null, size: number): string | null {
+  if (!url) return null
+  return url.replace(/\/\d+x\d+bb\.(jpg|jpeg|png|webp)$/i, `/${size}x${size}bb.jpg`)
+}
+
+let lastRequestAt = 0
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (ms <= 0) return resolve()
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      reject(new DOMException('aborted', 'AbortError'))
+    })
+  })
+}
+
+export function parseItunesResponse(json: unknown): SongCandidate[] {
+  const parsed = responseSchema.safeParse(json)
+  if (!parsed.success) throw new SongSearchError('failed', '検索結果を読み取れませんでした')
+  const seen = new Set<number>()
+  const result: SongCandidate[] = []
+  for (const raw of parsed.data.results) {
+    const t = trackSchema.safeParse(raw)
+    if (!t.success || (t.data.kind && t.data.kind !== 'song') || seen.has(t.data.trackId)) continue
+    seen.add(t.data.trackId)
+    result.push({
+      trackId: t.data.trackId,
+      title: t.data.trackName.slice(0, 300),
+      artist: t.data.artistName.slice(0, 300),
+      album: (t.data.collectionName ?? '').slice(0, 300),
+      artworkUrl: safeUrl(t.data.artworkUrl100, isArtworkHost),
+      trackViewUrl: safeUrl(t.data.trackViewUrl, isAppleMusicHost),
+      releaseDate: t.data.releaseDate ?? null,
+    })
+  }
+  return result
+}
+
+export const itunesProvider: SongSearchProvider = {
+  name: 'Apple iTunes Search API',
+  async search(term, signal) {
+    const q = term.trim()
+    if (!q) return []
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new SongSearchError('offline', 'オフラインのため検索できません。手入力で登録できます')
+    }
+    await wait(lastRequestAt + MIN_INTERVAL_MS - Date.now(), signal)
+    lastRequestAt = Date.now()
+    const params = new URLSearchParams({ term: q, country: 'JP', media: 'music', entity: 'song', limit: '25', lang: 'ja_jp' })
+    let res: Response
+    try {
+      res = await fetch(`${ENDPOINT}?${params}`, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e
+      throw new SongSearchError('failed', '曲検索サービスに接続できませんでした。時間をおいて試すか、手入力で登録してください')
+    }
+    if (res.status === 403 || res.status === 429) {
+      lastRequestAt = Date.now() + 30_000
+      throw new SongSearchError('rateLimited', '検索が混み合っています。30秒ほど待ってからもう一度お試しください')
+    }
+    if (!res.ok) throw new SongSearchError('failed', `曲検索に失敗しました（${res.status}）。手入力でも登録できます`)
+    let json: unknown
+    try {
+      json = await res.json()
+    } catch {
+      throw new SongSearchError('failed', '検索結果を読み取れませんでした')
+    }
+    return parseItunesResponse(json)
+  },
+}
+
+export function candidateToMusicInput(c: SongCandidate): MusicInput {
+  return {
+    title: c.title,
+    artist: c.artist,
+    album: c.album,
+    source: 'itunes',
+    itunesTrackId: c.trackId,
+    artworkUrl: c.artworkUrl,
+    trackViewUrl: c.trackViewUrl,
+    releaseDate: c.releaseDate,
+  }
+}

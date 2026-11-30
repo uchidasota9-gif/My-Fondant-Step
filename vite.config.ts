@@ -1,0 +1,84 @@
+import react from '@vitejs/plugin-react'
+import { defineConfig, type Plugin } from 'vite'
+import { VitePWA } from 'vite-plugin-pwa'
+
+/**
+ * 本番ビルドにだけ Content-Security-Policy を埋め込む。
+ * （開発サーバーは HMR のためにインラインスクリプトや WebSocket を使うので対象外）
+ * GitHub Pages ではレスポンスヘッダーを設定できないため meta タグで指定する。
+ */
+function contentSecurityPolicy(): Plugin {
+  const policy = [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "font-src 'self'",
+    // ジャケット画像は Apple の配信元から表示のみ行う。写真は端末内の blob: URL。
+    "img-src 'self' blob: data: https://*.mzstatic.com",
+    // 外部通信は曲検索 API のみ。
+    "connect-src 'self' https://itunes.apple.com",
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+  ].join('; ')
+  return {
+    name: 'fondant-step-csp',
+    apply: 'build',
+    transformIndexHtml(html) {
+      return html.replace(
+        '<!-- CSP -->',
+        `<meta http-equiv="Content-Security-Policy" content="${policy}" />`,
+      )
+    },
+  }
+}
+
+// GitHub Pages の「/リポジトリ名/」配下でも動くよう、相対パスで出力する。
+export default defineConfig({
+  base: './',
+  plugins: [
+    react(),
+    contentSecurityPolicy(),
+    VitePWA({
+      registerType: 'prompt',
+      injectRegister: false,
+      includeAssets: ['favicon.svg', 'apple-touch-icon-180x180.png'],
+      manifest: {
+        name: 'Fondant Step',
+        short_name: 'Fondant Step',
+        description: '音楽と思い出の時間軸アーカイブ',
+        lang: 'ja',
+        start_url: './',
+        scope: './',
+        display: 'standalone',
+        orientation: 'portrait',
+        background_color: '#ffffff',
+        theme_color: '#ffffff',
+        icons: [
+          { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+          {
+            src: 'maskable-icon-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest}'],
+        navigateFallback: 'index.html',
+        // 外部（iTunes・ジャケット画像）はキャッシュしない（Apple の条件に従い保存しない）。
+        runtimeCaching: [],
+      },
+    }),
+  ],
+  build: {
+    target: 'es2022',
+    sourcemap: false,
+    // React・ルーター・Dexie を含む初期チャンク（gzip 約170KB）。PWA で端末に保存される
+    chunkSizeWarningLimit: 600,
+  },
+})

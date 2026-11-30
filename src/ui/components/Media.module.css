@@ -1,0 +1,46 @@
+.artwork {
+  position: relative;
+  flex: none;
+  display: inline-block;
+  border-radius: var(--radius-s);
+  overflow: hidden;
+  background: var(--fog);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06);
+}
+
+.artwork img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ジャケットがないときの控えめな目印（レコード盤の輪郭） */
+.record {
+  position: absolute;
+  inset: 22%;
+  border-radius: 50%;
+  border: 1px solid var(--pencil);
+  opacity: 0.6;
+}
+
+.record::after {
+  content: '';
+  position: absolute;
+  inset: 38%;
+  border-radius: 50%;
+  background: var(--pencil);
+}
+
+.photo {
+  flex: none;
+  display: block;
+  border-radius: var(--radius-m);
+  overflow: hidden;
+  background: var(--fog);
+}
+
+.photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

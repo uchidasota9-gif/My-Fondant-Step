@@ -1,0 +1,94 @@
+.page {
+  padding: 16px var(--page-x) 40px;
+}
+
+.loading {
+  padding: 40px var(--page-x);
+  color: var(--graphite);
+}
+
+.searchRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 11px;
+  margin-left: 4px;
+  padding: 0 4px;
+}
+
+.filters {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  display: grid;
+  gap: 16px;
+}
+
+.group {
+  display: grid;
+  gap: 8px;
+}
+
+.groupLabel {
+  font-size: 12px;
+  color: var(--graphite);
+}
+
+.rangeLabel {
+  flex: none !important;
+  font-size: 13px;
+  color: var(--graphite);
+  width: 2.5em;
+}
+
+.hint {
+  margin-top: 24px;
+  font-size: 14px;
+  color: var(--graphite);
+  line-height: 1.8;
+}
+
+.resultTitle {
+  margin: 24px 0 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--graphite);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ink);
+}
+
+.results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.simpleRow {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.simpleRow a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  text-decoration: none;
+  font-size: 15px;
+}
+
+.sub {
+  color: var(--graphite);
+  font-size: 12px;
+  margin-left: 0.8em;
+}

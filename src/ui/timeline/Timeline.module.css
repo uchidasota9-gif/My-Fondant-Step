@@ -1,0 +1,430 @@
+/* タイムライン：左に時間軸の縦線、右に思い出。年号だけを大きく、それ以外は静かに。 */
+
+.timeline {
+  position: relative;
+  padding: 4px 0 140px;
+}
+
+/* 時間軸 */
+.timeline::before {
+  content: '';
+  position: absolute;
+  left: var(--axis-x);
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hairline);
+}
+
+/* ── 年の見出し ── */
+.year {
+  position: relative;
+  margin: 0;
+  padding: 34px var(--page-x) 10px calc(var(--axis-x) - 14px);
+  scroll-margin-top: calc(var(--nav-h) + var(--safe-top) + 48px);
+  font-weight: inherit;
+}
+
+.yearNumber {
+  position: relative;
+  z-index: 1;
+  display: inline-block;
+  background: var(--paper);
+  padding: 2px 6px 2px 4px;
+  font-family: var(--font-numeral);
+  font-weight: 300;
+  font-size: 64px;
+  line-height: 0.95;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+/* 年の区切り：軸の上に季節色の短い線 */
+.year::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--axis-x) - 10px);
+  bottom: 4px;
+  width: 21px;
+  height: 1px;
+  background: var(--accent);
+}
+
+/* ── 記録のない年 ── */
+.gap {
+  position: relative;
+  background: var(--paper);
+  padding: 22px var(--page-x) 22px var(--card-x);
+  font-family: var(--font-numeral);
+  font-size: 20px;
+  color: var(--pencil);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.gap::before {
+  content: '';
+  position: absolute;
+  left: var(--axis-x);
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: repeating-linear-gradient(to bottom, var(--pencil) 0 2px, transparent 2px 7px);
+}
+
+.gapNote {
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+
+/* ── 冬の帯（年の境目） ── */
+.band {
+  position: relative;
+  margin: 26px 0 6px;
+  padding: 0 0 10px;
+  background: #f3f4f5;
+  border-top: 1px solid #dfe2e5;
+  border-bottom: 1px solid #dfe2e5;
+  scroll-margin-top: calc(var(--nav-h) + var(--safe-top) + 48px);
+}
+
+.band::before {
+  content: '';
+  position: absolute;
+  left: var(--axis-x);
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #d5d9dd;
+}
+
+.bandLabel {
+  position: relative;
+  padding: 12px var(--page-x) 4px var(--card-x);
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.12em;
+  color: #5d646b;
+}
+
+/* ── グループ枠 ── */
+.frame {
+  position: relative;
+  padding: 24px 0 4px;
+  margin: 8px 0;
+}
+
+.frame::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--card-x) - 12px);
+  right: 8px;
+  top: 0;
+  bottom: 0;
+  border-radius: 12px;
+  background: var(--accent-wash);
+  border: 1px solid var(--accent-line);
+}
+
+.frame[data-depth='1'] {
+  padding-top: 22px;
+  margin: 4px 0;
+}
+
+.frame[data-depth='1']::before {
+  left: calc(var(--card-x) - 6px);
+  right: 14px;
+  background: rgb(255 255 255 / 0.7);
+  border-style: dashed;
+}
+
+.frameLabel {
+  position: absolute;
+  top: 5px;
+  left: calc(var(--card-x) - 2px);
+  right: 20px;
+  font-size: 11px;
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frame[data-depth='1'] > .frameLabel {
+  left: calc(var(--card-x) + 4px);
+}
+
+/* ── 記録 ── */
+.item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  padding: 10px var(--page-x) 10px var(--card-x);
+  transition: opacity 0.2s;
+}
+
+.frame .item {
+  padding-right: 22px;
+}
+
+.frame[data-depth='1'] .item {
+  padding-left: calc(var(--card-x) + 6px);
+  padding-right: 26px;
+}
+
+.item[data-dimmed] {
+  opacity: 0.22;
+}
+
+.item[data-dragging] {
+  opacity: 0.3;
+}
+
+.item[data-focused] {
+  animation: focus 2.4s ease-out;
+}
+
+@keyframes focus {
+  0%,
+  40% {
+    background: var(--accent-wash);
+  }
+}
+
+.month {
+  position: absolute;
+  left: 0;
+  width: calc(var(--axis-x) - 12px);
+  top: 12px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--pencil);
+  font-variant-numeric: tabular-nums;
+}
+
+.dot {
+  position: absolute;
+  left: calc(var(--axis-x) - 4px);
+  top: 16px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  background: var(--paper);
+}
+
+/* 日付が正確な記録は塗りつぶし、曖昧な記録は輪郭だけ */
+.dot[data-exact] {
+  background: var(--accent);
+}
+
+.cardBody {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  text-decoration: none;
+  color: inherit;
+}
+
+.dateLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--graphite);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.same {
+  font-size: 10px;
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  padding: 0 6px;
+  line-height: 1.6;
+}
+
+.manual {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--pencil);
+}
+
+.cardMain {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cardText {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  padding-top: 1px;
+}
+
+.cardTitle {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cardSong {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardArtist {
+  color: var(--graphite);
+  margin-left: 0.6em;
+}
+
+.more {
+  color: var(--pencil);
+  margin-left: 0.6em;
+}
+
+.labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.label {
+  font-size: 10.5px;
+  color: var(--graphite);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 0 7px;
+  line-height: 1.7;
+}
+
+.cover {
+  border-radius: 6px;
+}
+
+/* ── 並び替えモード ── */
+.handle,
+.locked {
+  flex: none;
+  width: 44px;
+  height: 52px;
+  margin: 4px -12px 0 4px;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  color: var(--graphite);
+}
+
+.handle {
+  touch-action: none;
+  cursor: grab;
+  border-left: 1px solid var(--hairline);
+}
+
+.locked {
+  color: var(--pencil);
+}
+
+.timeline[data-reorder] .cardBody {
+  cursor: pointer;
+}
+
+.indicator {
+  position: absolute;
+  left: calc(var(--axis-x) - 8px);
+  right: 10px;
+  height: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.indicator::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -18px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1.5px dashed var(--accent);
+  background: rgb(255 255 255 / 0.75);
+}
+
+.indicator span {
+  position: absolute;
+  right: 12px;
+  top: -9px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--accent);
+}
+
+.indicator[data-invalid]::before {
+  border-color: var(--danger);
+  background: repeating-linear-gradient(135deg, rgb(166 61 50 / 0.08) 0 6px, transparent 6px 12px), rgb(255 255 255 / 0.8);
+}
+
+.indicator[data-invalid] span {
+  color: var(--danger);
+}
+
+.ghost {
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  background: var(--paper);
+  border: 1px solid var(--accent-line);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.14);
+  opacity: 0.96;
+}
+
+.dragInfo {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(14px + var(--safe-bottom));
+  z-index: 45;
+  pointer-events: none;
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 14px;
+  padding: 12px 16px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  display: grid;
+  gap: 2px;
+}
+
+.dragInfo[data-invalid] {
+  background: var(--danger);
+}
+
+.dragHint {
+  font-size: 11px;
+  opacity: 0.7;
+}

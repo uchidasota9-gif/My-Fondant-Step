@@ -1,0 +1,99 @@
+.toastRegion {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(16px + var(--safe-bottom));
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 60;
+  padding: 0 16px;
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 480px;
+  width: 100%;
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 14px;
+  padding: 12px 12px 12px 18px;
+  font-size: 14px;
+  line-height: 1.5;
+  animation: rise 0.18s ease-out;
+}
+
+.toast > span {
+  flex: 1;
+}
+
+.toastError {
+  background: var(--danger);
+}
+
+.toastAction {
+  border: 1px solid rgb(255 255 255 / 0.35);
+  background: transparent;
+  color: var(--paper);
+  border-radius: 999px;
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+}
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(20 20 20 / 0.32);
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.dialog {
+  background: var(--paper);
+  border-radius: 16px;
+  width: 100%;
+  max-width: 400px;
+  padding: 22px 20px 16px;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 0.18);
+}
+
+.dialogTitle {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin-bottom: 8px;
+}
+
+.dialogMessage {
+  font-size: 14px;
+  color: var(--ink-soft);
+  line-height: 1.7;
+  margin-bottom: 18px;
+}
+
+.dialogMessage p + p {
+  margin-top: 6px;
+}
+
+.dialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}

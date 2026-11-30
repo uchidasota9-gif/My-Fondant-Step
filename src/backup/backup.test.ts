@@ -1,0 +1,201 @@
+import { strToU8, unzipSync, zipSync } from 'fflate'
+import { describe, expect, it } from 'vitest'
+import { cleanupOrphans, loadSnapshot, saveMemory, saveMusic } from '../db/repo'
+import { fakeImage, freshDb, memoryInput, seedArchive } from '../test/fixtures'
+import { addPhoto } from '../db/repo'
+import { createBackup } from './export'
+import { applyImport, BackupError, planImport, readBackupFiles, readLocalState, stableStringify } from './restore'
+import type { ArchiveDB } from '../db/db'
+
+async function restoreInto(db: ArchiveDB, files: File[], mode: 'replace' | 'merge', policy: 'newer' | 'local' | 'backup' = 'newer') {
+  const parsed = await readBackupFiles(files)
+  const plan = planImport(await readLocalState(db), parsed, mode, policy)
+  await applyImport(db, plan, parsed)
+  return { parsed, plan }
+}
+
+async function photoBytes(db: ArchiveDB) {
+  const rows = await db.photoData.toArray()
+  return Object.fromEntries(rows.map((r) => [r.id, [Array.from(new Uint8Array(r.full)), Array.from(new Uint8Array(r.thumb))]]))
+}
+
+describe('バックアップと復元（往復）', () => {
+  it('全データと写真が完全に一致して復元される', async () => {
+    const source = freshDb()
+    await seedArchive(source)
+    const { files, counts } = await createBackup(source)
+    expect(files).toHaveLength(1)
+    expect(files[0].name).toMatch(/^fondant-step-backup-\d{8}-\d{4}\.zip$/)
+    expect(counts).toEqual({ memories: 3, music: 2, groups: 1, photos: 2 })
+
+    const target = freshDb()
+    await restoreInto(target, files, 'replace')
+    const a = await loadSnapshot(source)
+    const b = await loadSnapshot(target)
+    for (const key of Object.keys(a) as (keyof typeof a)[]) {
+      const sort = (rows: { id: string }[]) => [...rows].sort((x, y) => x.id.localeCompare(y.id))
+      expect(stableStringify(sort(b[key]))).toBe(stableStringify(sort(a[key])))
+    }
+    expect(await photoBytes(target)).toEqual(await photoBytes(source))
+    expect((await target.settings.get('seasonTheme'))?.value).toBe('spring')
+  })
+
+  it('大きい場合は複数ファイルに分割され、すべて選べば復元できる', async () => {
+    const source = freshDb()
+    await seedArchive(source)
+    const extra = await saveMemory(source, memoryInput({ title: '写真の多い日' }))
+    const pids = []
+    for (let i = 0; i < 5; i++) pids.push((await addPhoto(source, 'memory', extra.id, fakeImage(100 + i, 4000))).id)
+    const { files } = await createBackup(source, { partLimit: 9000 })
+    expect(files.length).toBeGreaterThan(2)
+    expect(files[0].name).toContain(`part1of${files.length}`)
+
+    await expect(readBackupFiles(files.slice(1))).rejects.toThrow(/1番目のファイル/)
+    await expect(readBackupFiles([files[0], files[0]])).rejects.toThrow(/2回/)
+
+    const target = freshDb()
+    await restoreInto(target, [...files].reverse(), 'replace')
+    expect(await target.photos.count()).toBe(7)
+    expect(await photoBytes(target)).toEqual(await photoBytes(source))
+  })
+})
+
+describe('壊れたバックアップの扱い', () => {
+  it('ZIP でないファイル・別のアプリのファイルは拒否する', async () => {
+    await expect(readBackupFiles([new File([strToU8('hello')], 'a.zip')])).rejects.toBeInstanceOf(BackupError)
+    const other = zipSync({ 'manifest.json': strToU8(JSON.stringify({ format: 'other' })) })
+    await expect(readBackupFiles([new File([other as Uint8Array<ArrayBuffer>], 'b.zip')])).rejects.toThrow(/Fondant Step/)
+  })
+
+  it('新しい形式のバックアップは拒否する', async () => {
+    const source = freshDb()
+    await seedArchive(source)
+    const { files } = await createBackup(source)
+    const entries = unzipSync(new Uint8Array(await files[0].arrayBuffer()))
+    const manifest = JSON.parse(new TextDecoder().decode(entries['manifest.json']))
+    manifest.formatVersion = 99
+    entries['manifest.json'] = strToU8(JSON.stringify(manifest))
+    await expect(readBackupFiles([new File([zipSync(entries) as Uint8Array<ArrayBuffer>], 'x.zip')])).rejects.toThrow(/新しいバージョン/)
+  })
+
+  it('本体が改ざん・破損していれば拒否し、写真の破損は警告して除外する', async () => {
+    const source = freshDb()
+    const ids = await seedArchive(source)
+    const { files } = await createBackup(source)
+    const entries = unzipSync(new Uint8Array(await files[0].arrayBuffer()))
+
+    const brokenData = { ...entries, 'data.json': strToU8('{"memories": []}') }
+    await expect(readBackupFiles([new File([zipSync(brokenData) as Uint8Array<ArrayBuffer>], 'x.zip')])).rejects.toThrow(/data\.json/)
+
+    const brokenPhoto = { ...entries, [`photos/${ids.p1}.jpg`]: new Uint8Array([1, 2, 3]) }
+    const parsed = await readBackupFiles([new File([zipSync(brokenPhoto) as Uint8Array<ArrayBuffer>], 'x.zip')])
+    expect(parsed.data.photos.map((p) => p.id)).toEqual([ids.p2])
+    expect(parsed.warnings.join()).toMatch(/写真1枚/)
+  })
+})
+
+describe('上書きと追加', () => {
+  it('同じバックアップを追加しても重複しない', async () => {
+    const db = freshDb()
+    await seedArchive(db)
+    const { files } = await createBackup(db)
+    const before = await loadSnapshot(db)
+    const { plan } = await restoreInto(db, files, 'merge')
+    const after = await loadSnapshot(db)
+    expect(after.memories).toHaveLength(before.memories.length)
+    expect(after.memoryMusic).toHaveLength(before.memoryMusic.length)
+    expect(after.photos).toHaveLength(before.photos.length)
+    expect(plan.stats.added.memories).toBe(0)
+    expect(plan.stats.identical).toBeGreaterThan(0)
+  })
+
+  it('別の端末のデータを追加でき、同じ iTunes の曲は1つにまとめる', async () => {
+    const phoneA = freshDb()
+    await seedArchive(phoneA)
+    const { files } = await createBackup(phoneA)
+
+    const phoneB = freshDb()
+    const sameSong = await saveMusic(phoneB, {
+      title: 'チェリー',
+      artist: 'スピッツ',
+      album: 'インディゴ地平線',
+      source: 'itunes',
+      itunesTrackId: 1440747285,
+      artworkUrl: null,
+      trackViewUrl: null,
+      releaseDate: null,
+    })
+    await saveMemory(phoneB, memoryInput({ title: 'Bの思い出', songs: [{ musicId: sameSong, listenedFrom: null }] }))
+
+    const { plan } = await restoreInto(phoneB, files, 'merge')
+    expect(plan.stats.mergedMusic).toBe(1)
+    const s = await loadSnapshot(phoneB)
+    expect(s.memories).toHaveLength(4)
+    expect(s.music).toHaveLength(2)
+    // A の思い出の曲の関連は、B の既存の曲を指している
+    expect(s.memoryMusic.filter((l) => l.musicId === sameSong)).toHaveLength(3)
+    expect(new Set(s.memoryMusic.map((l) => l.musicId)).size).toBe(2)
+    expect(await phoneB.photoData.count()).toBe(2)
+  })
+
+  it('同じIDで内容が違う場合は、指定に応じて新しい方・手元・バックアップを優先する', async () => {
+    const db = freshDb()
+    const ids = await seedArchive(db)
+    const { files } = await createBackup(db)
+    await new Promise((r) => setTimeout(r, 5))
+    await saveMemory(db, memoryInput({ title: '手元で直したタイトル' }), { id: ids.m3 })
+
+    const parsed = await readBackupFiles(files)
+    const local = await readLocalState(db)
+    expect(planImport(local, parsed, 'merge', 'newer').next.memories.find((m) => m.id === ids.m3)!.title).toBe('手元で直したタイトル')
+    expect(planImport(local, parsed, 'merge', 'local').next.memories.find((m) => m.id === ids.m3)!.title).toBe('手元で直したタイトル')
+    expect(planImport(local, parsed, 'merge', 'backup').next.memories.find((m) => m.id === ids.m3)!.title).toBe('あの冬')
+  })
+
+  it('上書きすると、バックアップにない手元のデータと写真は消える', async () => {
+    const source = freshDb()
+    await seedArchive(source)
+    const { files } = await createBackup(source)
+    const target = freshDb()
+    const own = await saveMemory(target, memoryInput({ title: '消える予定' }))
+    await addPhoto(target, 'memory', own.id, fakeImage(50))
+    await restoreInto(target, files, 'replace')
+    expect((await target.memories.toArray()).map((m) => m.title).sort()).toEqual(['あの冬', '入学式', '夏の終わり'])
+    expect(await target.photoData.count()).toBe(2)
+  })
+})
+
+describe('復元に失敗しても既存データは壊れない', () => {
+  it('置き換えの途中で失敗すると、既存データはそのまま', async () => {
+    const source = freshDb()
+    await seedArchive(source)
+    const { files } = await createBackup(source)
+
+    const target = freshDb()
+    await saveMemory(target, memoryInput({ title: '大切な記録' }))
+    const before = await loadSnapshot(target)
+    const parsed = await readBackupFiles(files)
+    const plan = planImport(await readLocalState(target), parsed, 'replace')
+    await expect(applyImport(target, plan, parsed, { failAfterPhotos: true })).rejects.toThrow()
+    const after = await loadSnapshot(target)
+    expect(stableStringify(after)).toBe(stableStringify(before))
+    // 途中まで書き込まれた写真データは、次回起動時の点検で掃除される
+    expect(await target.photoData.count()).toBe(2)
+    await cleanupOrphans(target)
+    expect(await target.photoData.count()).toBe(0)
+  })
+})
+
+describe('想定外の内容を含む ZIP', () => {
+  it('バックアップに含まれないファイルは展開せず無視する', async () => {
+    const source = freshDb()
+    await seedArchive(source)
+    const { files } = await createBackup(source)
+    const entries = unzipSync(new Uint8Array(await files[0].arrayBuffer()))
+    entries['../../evil.sh'] = strToU8('rm -rf /')
+    entries['photos/x/../../y.jpg'] = strToU8('x')
+    const parsed = await readBackupFiles([new File([zipSync(entries) as Uint8Array<ArrayBuffer>], 'x.zip')])
+    expect(parsed.data.memories).toHaveLength(3)
+    expect(parsed.photoFiles.size).toBe(2)
+  })
+})
