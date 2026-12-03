@@ -50,7 +50,7 @@ test('同じ曲を複数の思い出に関連付けでき、解除しても曲�
   await sheet.getByLabel('曲名・アーティスト名で検索').fill('back number')
   await sheet.getByRole('button', { name: /高嶺の花子さん/ }).click()
   await expect(page.getByRole('heading', { name: '高嶺の花子さん' })).toBeVisible()
-  await expect(page.getByRole('link', { name: /Apple Music で開く/ })).toHaveAttribute('href', /music\.apple\.com/)
+  await expect(page.getByRole('link', { name: /Apple Music で聴く/ })).toHaveAttribute('href', /music\.apple\.com/)
 
   // この曲の思い出を記録（曲が追加済みの状態で、タイトルと日付だけを入力する）
   await page.getByRole('link', { name: 'この曲の思い出を記録' }).click()
@@ -72,16 +72,22 @@ test('同じ曲を複数の思い出に関連付けでき、解除しても曲�
   await page.getByRole('button', { name: '保存する' }).click()
   await expect(page.getByRole('heading', { name: '十年後の再会' })).toBeVisible()
 
-  // 曲のページに2件の思い出
+  // 曲のページに2件の思い出（年ごとのミニ年表）
   await page.getByRole('link', { name: /高嶺の花子さん/ }).click()
-  await expect(page.getByText('この曲の思い出（2）')).toBeVisible()
+  const count = page.locator('dd').filter({ hasText: '件' })
+  await expect(count).toContainText('2件')
+  await expect(page.getByRole('heading', { name: '2014' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '2024' })).toBeVisible()
+  // 解除は「関連付けを整理」から
+  await expect(page.getByRole('button', { name: '解除' })).toHaveCount(0)
+  await page.getByRole('button', { name: '関連付けを整理' }).click()
   // ほかに曲がない思い出からは解除できない（曲は1曲以上必須）
   await page.getByRole('button', { name: '解除' }).first().click()
   await expect(page.getByText('思い出には曲が1曲以上必要です').first()).toBeVisible()
-  await expect(page.getByText('この曲の思い出（2）')).toBeVisible()
+  await expect(count).toContainText('2件')
   // ほかに曲がある思い出からは解除でき、曲と思い出は残る
   await page.getByRole('button', { name: '解除' }).nth(1).click()
-  await expect(page.getByText('この曲の思い出（1）')).toBeVisible()
+  await expect(count).toContainText('1件')
   await page.goto('#/songs')
   await expect(page.getByText('高嶺の花子さん')).toBeVisible()
   await page.goto('./')

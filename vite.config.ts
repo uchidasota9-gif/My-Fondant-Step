@@ -69,9 +69,18 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest}'],
+        // 和文書体は文字の範囲ごとに分割された多数のファイルなので、事前には保存しない
+        globIgnores: ['**/zen-old-mincho-*'],
         navigateFallback: 'index.html',
-        // 外部（iTunes・ジャケット画像）はキャッシュしない（Apple の条件に従い保存しない）。
-        runtimeCaching: [],
+        runtimeCaching: [
+          {
+            // 実際に使った文字の範囲の書体ファイルだけを、表示したときに端末へ保存する
+            urlPattern: ({ url }) => url.pathname.includes('/assets/zen-old-mincho-') && url.pathname.endsWith('.woff2'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'fondant-step-fonts', expiration: { maxEntries: 300 } },
+          },
+          // 外部（iTunes・ジャケット画像）はキャッシュしない（Apple の条件に従い保存しない）。
+        ],
       },
     }),
   ],
@@ -80,5 +89,7 @@ export default defineConfig({
     sourcemap: false,
     // React・ルーター・Dexie を含む初期チャンク（gzip 約170KB）。PWA で端末に保存される
     chunkSizeWarningLimit: 600,
+    // 書体ファイルは小さくても CSS に埋め込まない（CSP の font-src 'self' で data: を許可しないため）
+    assetsInlineLimit: (filePath: string) => (/\.(woff2?|ttf|otf)$/.test(filePath) ? false : undefined),
   },
 })

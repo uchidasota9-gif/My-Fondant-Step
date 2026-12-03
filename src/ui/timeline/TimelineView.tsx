@@ -1,7 +1,7 @@
 /**
  * タイムライン本体。表示行（年・冬の帯・空白年・記録）とグループ枠を入れ子の構造にして描く。
  */
-import { memo, type ReactNode, useRef } from 'react'
+import { type CSSProperties, memo, type ReactNode, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
 import { formatFuzzyDate, isSingleWinter } from '../../domain/fuzzyDate'
@@ -11,6 +11,8 @@ import type { Row } from '../../domain/timelineRows'
 import type { Id } from '../../domain/types'
 import { Icon } from '../components/Icon'
 import { Artwork, PhotoThumb } from '../components/Media'
+import { useArtworkColor } from '../hooks/artworkColor'
+import { useInView } from '../hooks/media'
 import { type Archive, coverPhotoOf } from '../state/archive'
 import { useDragView, useReorderDrag } from './drag'
 import { describeSlot, slotReason } from './placement'
@@ -154,10 +156,14 @@ const MemoryRow = memo(function MemoryRow({
   onReorderTap: (id: Id) => void
   startDrag: (e: React.PointerEvent<HTMLElement>, id: Id) => void
 }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const visible = useInView(ref)
   const memory = archive.memoryById.get(row.id)!
   const item = archive.layout.items.get(row.id)!
   const songs = archive.songsByMemory.get(row.id) ?? []
   const music = songs[0] ? archive.musicById.get(songs[0].musicId) : null
+  // 代表曲のジャケットの色でカードを彩る（画面に入ってから計算。なければ季節の色）
+  const color = useArtworkColor(music, visible)
   const cover = coverPhotoOf(archive, memory)
   const exact = memory.date.start.p === 'day' && !memory.date.end && !memory.date.start.approx
   const contextYear = row.zone.type === 'year' ? row.zone.year : undefined
@@ -206,13 +212,19 @@ const MemoryRow = memo(function MemoryRow({
 
   return (
     <div
+      ref={ref}
       className={s.item}
       data-row={rowIndex}
       data-card
       data-memory-id={row.id}
       data-dimmed={dimmed || undefined}
       data-focused={focused || undefined}
-      style={row.spacing ? { marginTop: row.spacing } : undefined}
+      style={
+        {
+          ...(row.spacing ? { marginTop: row.spacing } : {}),
+          ...(color ? { '--c-tone': color.tone, '--c-wash': color.wash } : {}),
+        } as CSSProperties
+      }
     >
       {row.monthTick !== null && <span className={s.month}>{row.monthTick}月</span>}
       <span className={s.dot} data-exact={exact || undefined} aria-hidden="true" />

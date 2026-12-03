@@ -23,7 +23,7 @@
 
   /* 書体 */
   --font-numeral: 'Cormorant Garamond', 'Hiragino Mincho ProN', 'Yu Mincho', serif;
-  --font-serif: 'Hiragino Mincho ProN', 'Hiragino Mincho Pro', 'Yu Mincho', YuMincho, 'Noto Serif JP', 'Noto Serif CJK JP', serif;
+  --font-serif: 'Zen Old Mincho', 'Hiragino Mincho ProN', 'Hiragino Mincho Pro', 'Yu Mincho', YuMincho, 'Noto Serif JP', 'Noto Serif CJK JP', serif;
   --font-sans: system-ui, -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', sans-serif;
 
   /* 寸法 */
@@ -57,11 +57,12 @@
   --accent-wash: #faf5ef;
   --accent-line: #ebdfd2;
 }
+/* 冬：青みのある銀色 */
 :root[data-season='winter'] {
-  --accent: #6f7780;
-  --accent-soft: #b4bac1;
-  --accent-wash: #f5f6f7;
-  --accent-line: #e1e4e7;
+  --accent: #4e6276;
+  --accent-soft: #aebbc8;
+  --accent-wash: #f1f4f8;
+  --accent-line: #d9e1e9;
 }
 
 *,

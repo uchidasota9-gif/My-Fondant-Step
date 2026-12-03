@@ -1,6 +1,9 @@
 import '@fontsource/cormorant-garamond/latin-300.css'
 import '@fontsource/cormorant-garamond/latin-500.css'
 import '@fontsource/cormorant-garamond/latin-500-italic.css'
+// 本文・タイトルの和文書体（使った文字の範囲だけが読み込まれる）
+import '@fontsource/zen-old-mincho/400.css'
+import '@fontsource/zen-old-mincho/700.css'
 import './ui/styles/global.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'

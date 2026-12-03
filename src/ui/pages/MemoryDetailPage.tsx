@@ -1,5 +1,5 @@
 /** 思い出の詳細 */
-import { useState } from 'react'
+import { type CSSProperties, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { db } from '../../db/db'
 import { addGroupMembers, deleteMemory, linkMusic, removeGroupMember, unlinkMusic } from '../../db/repo'
@@ -10,6 +10,7 @@ import { Icon } from '../components/Icon'
 import { Artwork } from '../components/Media'
 import { PageHeader } from '../components/PageHeader'
 import { Gallery } from '../components/Photos'
+import { useArtworkColor } from '../hooks/artworkColor'
 import { Sheet } from '../components/Sheet'
 import { SongPicker } from '../components/SongPicker'
 import { useArchive } from '../state/archive'
@@ -24,6 +25,9 @@ export function MemoryDetailPage() {
   const { toast, confirm } = useFeedback()
   const [songPicker, setSongPicker] = useState(false)
   const [groupSheet, setGroupSheet] = useState(false)
+  const firstSong = archive?.songsByMemory.get(id)?.[0]
+  // 代表曲のジャケットの色で、タイトルと日付を彩る
+  const color = useArtworkColor(firstSong ? archive?.musicById.get(firstSong.musicId) : null)
   if (!archive) return <p className={s.loading}>読み込んでいます…</p>
   const memory = archive.memoryById.get(id)
   if (!memory) {
@@ -58,7 +62,7 @@ export function MemoryDetailPage() {
   }
 
   return (
-    <article>
+    <article style={color ? ({ '--memory-tone': color.tone } as CSSProperties) : undefined}>
       <PageHeader
         actions={
           <Link to={`/memory/${id}/edit`} className={`${f.button} ${f.small}`}>

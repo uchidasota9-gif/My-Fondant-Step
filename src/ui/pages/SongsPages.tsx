@@ -3,22 +3,24 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { db } from '../../db/db'
 import { deleteMusic, linkMusic, saveMusic, setOwnerPhotos, unlinkMusic } from '../../db/repo'
-import { dateInterval, formatFuzzyDate } from '../../domain/fuzzyDate'
+import { dateInterval, formatFuzzyDate, isSingleWinter } from '../../domain/fuzzyDate'
 import { normalizeText } from '../../domain/search'
+import { zoneOfKey } from '../../domain/timelineRows'
 import type { Music } from '../../domain/types'
 import { useFeedback } from '../components/Feedback'
 import { Icon } from '../components/Icon'
-import { Artwork } from '../components/Media'
-import { MemoryListItem } from '../components/MemoryListItem'
+import { Artwork, PhotoThumb } from '../components/Media'
 import { PageHeader } from '../components/PageHeader'
 import { MemoryPicker } from '../components/Pickers'
 import { PhotoEditor } from '../components/Photos'
 import { Sheet } from '../components/Sheet'
 import { SongPicker } from '../components/SongPicker'
-import { type Archive, useArchive } from '../state/archive'
+import { useArtworkColor } from '../hooks/artworkColor'
+import { type Archive, coverPhotoOf, useArchive } from '../state/archive'
 import f from '../styles/forms.module.css'
 import d from './DetailPage.module.css'
 import s from './ListPage.module.css'
+import sd from './SongDetail.module.css'
 
 type Sort = 'recent' | 'artist' | 'memories'
 
@@ -119,6 +121,8 @@ export function SongDetailPage() {
   const { toast, confirm } = useFeedback()
   const [picker, setPicker] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [manage, setManage] = useState(false)
+  const color = useArtworkColor(archive?.musicById.get(id))
   if (!archive) return <p className={d.loading}>読み込んでいます…</p>
   const music = archive.musicById.get(id)
   if (!music) {
@@ -159,81 +163,153 @@ export function SongDetailPage() {
     navigate('/songs', { replace: true })
   }
 
+  // 思い出を年（冬の帯）ごとにまとめた、この曲のミニ年表
+  const sections: { key: string; label: string; numeral: boolean; items: typeof memories }[] = []
+  for (const m of memories) {
+    const item = archive.layout.items.get(m.id)
+    const zone = item ? zoneOfKey(item.key) : null
+    const key = zone ? `${zone.type}:${zone.year}` : 'none'
+    let section = sections[sections.length - 1]
+    if (!section || section.key !== key) {
+      section = {
+        key,
+        label: !zone ? '' : zone.type === 'year' ? `${zone.year}` : `${zone.year}〜${String((zone.year + 1) % 100).padStart(2, '0')} 冬`,
+        numeral: zone?.type === 'year',
+        items: [],
+      }
+      sections.push(section)
+    }
+    section.items.push(m)
+  }
+  const firstYear = sections.find((x) => x.numeral)?.label
+  const lastYear = [...sections].reverse().find((x) => x.numeral)?.label
+  const span = firstYear && lastYear && firstYear !== lastYear ? `${firstYear}年〜${lastYear}年` : firstYear ? `${firstYear}年` : ''
+
+  const unlink = async (memoryId: string) => {
+    const link = linkByMemory.get(memoryId)
+    if (!link) return
+    if ((archive.songsByMemory.get(memoryId)?.length ?? 0) <= 1) {
+      toast({ message: '思い出には曲が1曲以上必要です。思い出に別の曲を追加してから解除してください', tone: 'error' })
+      return
+    }
+    await unlinkMusic(db, link.id)
+    toast({
+      message: '関連付けを解除しました（思い出は残っています）',
+      action: { label: '元に戻す', onClick: () => linkMusic(db, memoryId, id, link.listenedFrom) },
+    })
+  }
+
+  const heroStyle = color
+    ? ({ '--song-tone': color.tone, '--song-wash': color.wash, '--song-line': color.line } as React.CSSProperties)
+    : undefined
+
   return (
-    <article>
-      <PageHeader fallback="/songs" actions={<button type="button" className={`${f.button} ${f.small}`} onClick={() => setEditing(true)}>編集</button>} />
-      <div className={d.content}>
-        <div className={d.hero}>
-          <Artwork music={music} size={120} />
-          <div className={d.heroText}>
-            <h1 className={d.heroTitle}>{music.title}</h1>
-            <p className={d.heroSub}>{music.artist || 'アーティスト不明'}</p>
-            <p className={d.heroMeta}>{[music.album, year && `${year}年`].filter(Boolean).join('　')}</p>
-          </div>
-        </div>
-        {first && <p className={d.listen}>初めて聴いた時期：{formatFuzzyDate(first)}</p>}
-        {music.trackViewUrl && (
-          <p style={{ margin: '8px 0' }}>
-            <a href={music.trackViewUrl} target="_blank" rel="noopener noreferrer" className={`${f.ghost} ${f.small}`} style={{ paddingLeft: 0 }}>
-              Apple Music で開く
-              <Icon name="external" size={14} />
-            </a>
+    <article className={sd.page} style={heroStyle}>
+      <PageHeader
+        fallback="/songs"
+        actions={
+          <button type="button" className={`${f.button} ${f.small}`} onClick={() => setEditing(true)}>
+            編集
+          </button>
+        }
+      />
+      <header className={sd.hero}>
+        <Artwork music={music} size={176} />
+        <h1 className={sd.title}>{music.title}</h1>
+        <p className={sd.artist}>{music.artist || 'アーティスト不明'}</p>
+        {(music.album || year) && (
+          <p className={sd.album}>
+            {music.album}
+            {music.album && year ? `（${year}年）` : year ? `${year}年` : ''}
           </p>
         )}
-        <div className={d.actions}>
-          <Link to={`/memory/new?music=${id}`} className={`${f.primary} ${f.small}`}>
-            この曲の思い出を記録
+        {music.trackViewUrl && (
+          <a href={music.trackViewUrl} target="_blank" rel="noopener noreferrer" className={sd.external}>
+            Apple Music で聴く
+            <Icon name="external" size={13} />
+          </a>
+        )}
+      </header>
+
+      <div className={sd.body}>
+        <dl className={sd.facts}>
+          <div>
+            <dt>初めて聴いた時期</dt>
+            <dd>{first ? formatFuzzyDate(first) : <span className={sd.muted}>未記録</span>}</dd>
+          </div>
+          <div>
+            <dt>この曲の思い出</dt>
+            <dd>
+              {memories.length}件{span && <span className={sd.span}>{span}</span>}
+            </dd>
+          </div>
+        </dl>
+
+        <div className={sd.actions}>
+          <Link to={`/memory/new?music=${id}`} className={sd.primary}>
+            この曲の思い出を記録する
           </Link>
           <button type="button" className={`${f.button} ${f.small}`} onClick={() => setPicker(true)}>
             既存の思い出に追加
           </button>
         </div>
 
-        <section className={d.section}>
-          <h2 className={d.sectionTitle}>この曲の思い出（{memories.length}）</h2>
+        <section className={sd.section}>
+          <h2 className={sd.sectionTitle}>
+            この曲と過ごした時間
+            {memories.length > 0 && (
+              <button type="button" className={`${f.ghost} ${f.small}`} onClick={() => setManage(!manage)} aria-pressed={manage}>
+                {manage ? '整理を終える' : '関連付けを整理'}
+              </button>
+            )}
+          </h2>
           {memories.length === 0 ? (
-            <p className={d.none}>まだ思い出がありません。</p>
+            <p className={sd.muted}>まだ思い出がありません。「この曲の思い出を記録する」から始められます。</p>
           ) : (
-            <ul className={d.list}>
-              {memories.map((m) => {
-                const link = linkByMemory.get(m.id)!
-                return (
-                  <MemoryListItem
-                    key={m.id}
-                    memory={m}
-                    extra={
-                      <span style={{ fontSize: 11.5, color: 'var(--accent)' }}>
-                        {link.listenedFrom ? `聴き始めた日：${formatFuzzyDate(link.listenedFrom)}` : '聴き始めた日：未記録'}
-                      </span>
-                    }
-                    trailing={
-                      <button
-                        type="button"
-                        className={`${f.ghost} ${f.small}`}
-                        onClick={async () => {
-                          if ((archive.songsByMemory.get(m.id)?.length ?? 0) <= 1) {
-                            toast({
-                              message: '思い出には曲が1曲以上必要です。思い出に別の曲を追加してから解除してください',
-                              tone: 'error',
-                            })
-                            return
-                          }
-                          await unlinkMusic(db, link.id)
-                          toast({
-                            message: '関連付けを解除しました（思い出は残っています）',
-                            action: { label: '元に戻す', onClick: () => linkMusic(db, m.id, id, link.listenedFrom) },
-                          })
-                        }}
-                      >
-                        解除
-                      </button>
-                    }
-                  />
-                )
-              })}
-            </ul>
+            <div className={sd.timeline}>
+              {sections.map((section) => (
+                <div key={section.key} className={sd.yearBlock}>
+                  {section.label && (
+                    <h3 className={section.numeral ? sd.year : sd.band}>{section.label}</h3>
+                  )}
+                  <ul className={sd.items}>
+                    {section.items.map((m) => {
+                      const link = linkByMemory.get(m.id)!
+                      const cover = coverPhotoOf(archive, m)
+                      const zoneYear = section.numeral ? Number(section.label) : undefined
+                      return (
+                        <li key={m.id} className={sd.item}>
+                          <Link to={`/memory/${m.id}`} className={sd.itemLink}>
+                            <span className={sd.itemText}>
+                              <span className={sd.itemDate}>
+                                {!section.numeral && isSingleWinter(m.date)
+                                  ? `冬${m.date.start.approx ? '頃' : ''}`
+                                  : formatFuzzyDate(m.date, zoneYear)}
+                              </span>
+                              <span className={sd.itemTitle}>{m.title}</span>
+                              <span className={sd.itemListen}>
+                                {link.listenedFrom
+                                  ? `聴き始めた日　${formatFuzzyDate(link.listenedFrom)}`
+                                  : '聴き始めた日　未記録'}
+                              </span>
+                            </span>
+                            {cover && <PhotoThumb photo={cover} size={60} className={sd.itemPhoto} />}
+                          </Link>
+                          {manage && (
+                            <button type="button" className={`${f.ghost} ${f.small}`} onClick={() => unlink(m.id)}>
+                              解除
+                            </button>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
           )}
         </section>
+
         <div className={d.dangerZone}>
           <button type="button" className={f.danger} onClick={remove}>
             この曲を削除

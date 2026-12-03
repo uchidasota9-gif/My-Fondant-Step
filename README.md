@@ -17,7 +17,7 @@
 - 曲：iTunes で検索して登録／手入力。思い出と多対多（各思い出に1曲以上）。曲を聴き始めた日は思い出ごとに記録
 - 写真：複数枚、代表写真、並び替え（長辺2048pxに縮小して保存、サムネイル自動生成）
 - 全文検索と絞り込み（年・期間・季節・曲・アーティスト・グループ・場所・所属・学年）
-- 季節によるアクセントカラー（自動判定／手動設定）
+- 代表曲のジャケットの色でカードや詳細ページを彩る。季節によるアクセントカラー（自動判定／手動設定）
 - バックアップと復元（写真を含む ZIP。上書き／追加、検証、失敗しても既存データは変わらない）
 - オフライン動作・ホーム画面への追加（PWA）
 
@@ -69,4 +69,4 @@ docs/        設計書
 
 ## ライセンス表記（主な依存ライブラリ）
 
-React（MIT）、React Router（MIT）、Dexie（Apache-2.0）、fflate（MIT）、zod（MIT）、vite-plugin-pwa（MIT）、Cormorant Garamond（SIL OFL 1.1）。
+React（MIT）、React Router（MIT）、Dexie（Apache-2.0）、fflate（MIT）、zod（MIT）、vite-plugin-pwa（MIT）、Cormorant Garamond・Zen Old Mincho（SIL OFL 1.1）。
