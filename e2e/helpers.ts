@@ -18,22 +18,52 @@ export async function setDate(page: Page, d: DateSpec, label = '日付', scope =
   if (d.approx) await scope.getByLabel('頃（はっきりしない）').first().check()
 }
 
+/**
+ * 思い出の入力画面で曲を1曲追加する。
+ * 登録済みならそれを使い、なければ手入力で登録する（検索 API には依存しない）。
+ */
+export async function addSong(page: Page, name = 'テストの曲') {
+  await page.getByRole('button', { name: '曲を追加' }).click()
+  const sheet = page.getByRole('dialog', { name: '曲を追加' })
+  await sheet.getByRole('tab', { name: /登録済み/ }).click()
+  const existing = sheet.getByRole('button', { name: new RegExp(`^${name}`) })
+  if (await existing.count()) {
+    // 負荷が高いと、操作の反映を待つ間に追加済みになっていることがある
+    if (await existing.first().isDisabled()) await sheet.getByRole('button', { name: '閉じる' }).click()
+    else await existing.first().click()
+  } else {
+    await sheet.getByRole('tab', { name: '手入力' }).click()
+    await sheet.getByLabel('曲名').fill(name)
+    await sheet.getByRole('button', { name: 'この曲を登録して追加' }).click()
+  }
+  await expect(sheet).toBeHidden()
+}
+
+/** 新しい思い出を記録する（追加画面の必須項目：タイトル・日付・曲） */
 export async function createMemory(
   page: Page,
-  opts: { title: string; date: DateSpec; body?: string; end?: DateSpec },
+  opts: { title: string; date: DateSpec; end?: DateSpec; song?: string; body?: string },
 ): Promise<string> {
   await page.goto('#/memory/new')
   await expect(page.getByText('入力内容は自動で下書き保存されます。')).toBeVisible()
   await page.getByPlaceholder('例：入学式の帰り道').fill(opts.title)
-  await setDate(page, opts.date, opts.end ? '日付' : '日付')
+  await setDate(page, opts.date)
   if (opts.end) {
     await page.getByLabel('期間にする（〜まで）').check()
     await setDate(page, opts.end, '終了')
   }
-  if (opts.body) await page.getByPlaceholder('そのとき何があったか、どんな気持ちだったか').fill(opts.body)
+  await addSong(page, opts.song)
   await page.getByRole('button', { name: '保存する' }).click()
   await expect(page).toHaveURL(/#\/memory\/[0-9a-f-]{36}$/)
-  return page.url().split('/').pop()!
+  const id = page.url().split('/').pop()!
+  if (opts.body) {
+    // 文章は保存後に「編集」で書く
+    await page.getByRole('link', { name: '編集' }).click()
+    await page.getByPlaceholder('そのとき何があったか、どんな気持ちだったか').fill(opts.body)
+    await page.getByRole('button', { name: '保存する' }).click()
+    await expect(page).toHaveURL(new RegExp(`#/memory/${id}$`))
+  }
+  return id
 }
 
 /** 表示順（タイムライン上の思い出のタイトル） */
@@ -74,7 +104,12 @@ export const MOCK_TRACKS = [
 export async function mockItunes(page: Page, mode: 'ok' | 'fail' = 'ok') {
   await page.route('https://itunes.apple.com/search**', async (route) => {
     if (mode === 'fail') return route.fulfill({ status: 503, body: 'unavailable' })
-    const term = new URL(route.request().url()).searchParams.get('term') ?? ''
+    const url = new URL(route.request().url())
+    if (url.searchParams.has('media')) {
+      // 本物の API は media=music 付きの iPhone からの要求を musics:// に転送し、ブラウザでは失敗する
+      return route.fulfill({ status: 301, headers: { location: `musics://${url.host}${url.pathname}${url.search}` } })
+    }
+    const term = url.searchParams.get('term') ?? ''
     const results = MOCK_TRACKS.filter((t) => `${t.trackName} ${t.artistName}`.includes(term) || term === '*')
     await route.fulfill({
       status: 200,

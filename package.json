@@ -1,7 +1,7 @@
 {
   "name": "fondant-step",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "音楽と思い出の時間軸アーカイブ（個人用・端末内保存）",
   "type": "module",
   "scripts": {

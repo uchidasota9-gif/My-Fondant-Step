@@ -27,7 +27,6 @@ export interface Memory {
   /** 当時の所属（学校・部活動など。複数可） */
   affiliations: string[]
   place: string
-  situation: string
   placement: Placement
   /** 代表写真（タイムラインに表示）。null なら先頭の写真 */
   coverPhotoId: Id | null

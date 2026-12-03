@@ -53,7 +53,8 @@ const memorySchema = z.object({
   age: z.string(),
   affiliations: z.array(z.string()),
   place: z.string(),
-  situation: z.string(),
+  /** 廃止した項目（古いバックアップのみ。復元時に文章へ移す） */
+  situation: z.optional(z.string()),
   placement: z.object({ posKey: z.nullable(z.number()), tieOrder: z.number(), locked: z.boolean() }),
   coverPhotoId: z.nullable(id),
   createdAt: iso,

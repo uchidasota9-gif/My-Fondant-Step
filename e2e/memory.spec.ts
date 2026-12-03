@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { createMemory, setDate, timelineTitles } from './helpers.ts'
+import { addSong, createMemory, setDate, timelineTitles } from './helpers.ts'
 
 test('曖昧な日付の思い出を記録でき、再読み込みしても残る', async ({ page }) => {
   await page.goto('./')
@@ -56,13 +56,13 @@ test('不明な月日を勝手に補わない（細かい精度に切り替え�
 test('入力途中の内容は下書きとして残り、続きから入力できる', async ({ page }) => {
   await page.goto('#/memory/new')
   await page.getByPlaceholder('例：入学式の帰り道').fill('書きかけの思い出')
-  await page.getByPlaceholder('そのとき何があったか、どんな気持ちだったか').fill('途中まで書いた文章')
+  await addSong(page, '下書きの曲')
   await page.waitForTimeout(700)
   await page.reload()
   await expect(page.getByText('入力途中の内容があります')).toBeVisible()
   await page.getByRole('button', { name: '続きから入力する' }).click()
   await expect(page.getByPlaceholder('例：入学式の帰り道')).toHaveValue('書きかけの思い出')
-  await expect(page.getByPlaceholder('そのとき何があったか、どんな気持ちだったか')).toHaveValue('途中まで書いた文章')
+  await expect(page.getByText('下書きの曲')).toBeVisible()
   await page.getByRole('button', { name: '保存する' }).click()
   await expect(page.getByRole('heading', { name: '書きかけの思い出' })).toBeVisible()
   // 保存後は下書きが消える
@@ -72,8 +72,11 @@ test('入力途中の内容は下書きとして残り、続きから入力で�
 
 test('思い出を編集・削除できる（任意項目は空でも保存できる）', async ({ page }) => {
   const id = await createMemory(page, { title: '編集前', date: { p: 'year', y: 2020 } })
-  await page.getByRole('link', { name: '編集' }).click()
+  // 文章がないときは「詳しく書く」から編集できる
+  await page.getByRole('link', { name: '詳しく書く' }).click()
   await page.getByPlaceholder('例：入学式の帰り道').fill('編集後')
+  // 「当時の状況」は廃止した
+  await expect(page.getByText('当時の状況')).toHaveCount(0)
   await page.getByLabel('学年の区分').selectOption('junior')
   await page.getByLabel('学年', { exact: true }).selectOption('2')
   await page.getByPlaceholder('例：15、15〜16').fill('14')
@@ -91,4 +94,37 @@ test('思い出を編集・削除できる（任意項目は空でも保存で�
   await expect(page).toHaveURL(/#\/$/)
   await page.goto(`#/memory/${id}`)
   await expect(page.getByText('この思い出は見つかりません')).toBeVisible()
+})
+
+test('追加画面はタイトル・日付（年月）・曲だけで、曲がないと保存できない', async ({ page }) => {
+  await page.goto('#/memory/new')
+  // 日付は「年月」が初期
+  await expect(page.getByRole('group', { name: '日付の精度' }).getByRole('button', { name: '年月', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  // 文章・写真・グループ・当時のことは表示しない
+  await expect(page.getByPlaceholder('そのとき何があったか、どんな気持ちだったか')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '写真を追加' })).toHaveCount(0)
+  await expect(page.getByPlaceholder('新しいグループ名（例：高校時代）')).toHaveCount(0)
+  await expect(page.getByLabel('学年の区分')).toHaveCount(0)
+  await expect(page.getByText('保存したあと「編集」から追加できます')).toBeVisible()
+
+  await page.getByPlaceholder('例：入学式の帰り道').fill('曲のない記録')
+  await page.getByRole('button', { name: '保存する' }).click()
+  await expect(page.getByText('曲を1曲以上追加してください').first()).toBeVisible()
+  await expect(page).toHaveURL(/memory\/new/)
+
+  await addSong(page, 'あの頃の歌')
+  await page.getByRole('button', { name: '保存する' }).click()
+  await expect(page.getByRole('heading', { name: '曲のない記録' })).toBeVisible()
+
+  // 編集でも、最後の1曲は外せない
+  await page.getByRole('button', { name: '解除' }).click()
+  await expect(page.getByText('思い出には曲が1曲以上必要です').first()).toBeVisible()
+  await page.getByRole('link', { name: '編集' }).click()
+  await page.getByRole('button', { name: 'この曲を外す' }).click()
+  await page.getByRole('button', { name: '保存する' }).click()
+  await expect(page.getByText('曲を1曲以上追加してください').first()).toBeVisible()
+  await expect(page).toHaveURL(/edit$/)
 })

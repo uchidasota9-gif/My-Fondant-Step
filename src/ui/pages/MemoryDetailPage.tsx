@@ -72,9 +72,18 @@ export function MemoryDetailPage() {
 
         <Gallery photos={photos} coverPhotoId={memory.coverPhotoId} />
 
-        {memory.body ? <div className={s.body}>{memory.body}</div> : <p className={s.noBody}>文章はまだありません。</p>}
+        {memory.body ? (
+          <div className={s.body}>{memory.body}</div>
+        ) : (
+          <div className={s.later}>
+            <p>文章・写真・期間グループ・当時のこと（学年・年齢・所属・場所）は、あとから追加できます。</p>
+            <Link to={`/memory/${id}/edit`} className={`${f.button} ${f.small}`}>
+              詳しく書く
+            </Link>
+          </div>
+        )}
 
-        {(grade || memory.age || memory.affiliations.length > 0 || memory.place || memory.situation) && (
+        {(grade || memory.age || memory.affiliations.length > 0 || memory.place) && (
           <dl className={s.facts}>
             {(grade || memory.age) && (
               <div>
@@ -94,12 +103,6 @@ export function MemoryDetailPage() {
                 <dd>{memory.place}</dd>
               </div>
             )}
-            {memory.situation && (
-              <div>
-                <dt>状況</dt>
-                <dd className={s.pre}>{memory.situation}</dd>
-              </div>
-            )}
           </dl>
         )}
 
@@ -112,7 +115,7 @@ export function MemoryDetailPage() {
             </button>
           </h2>
           {songs.length === 0 ? (
-            <p className={s.none}>関連する曲はまだありません。</p>
+            <p className={s.noSong}>曲が設定されていません。「追加」から曲を選んでください。</p>
           ) : (
             <ul className={s.songs}>
               {songs.map((link) => {
@@ -134,6 +137,13 @@ export function MemoryDetailPage() {
                       type="button"
                       className={`${f.ghost} ${f.small}`}
                       onClick={async () => {
+                        if (songs.length <= 1) {
+                          toast({
+                            message: '思い出には曲が1曲以上必要です。別の曲を追加してから解除してください',
+                            tone: 'error',
+                          })
+                          return
+                        }
                         await unlinkMusic(db, link.id)
                         toast({
                           message: `「${music.title}」との関連付けを解除しました（曲は残っています）`,

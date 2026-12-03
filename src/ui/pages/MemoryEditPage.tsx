@@ -1,5 +1,7 @@
 /**
  * 思い出の作成・編集。
+ * - 新しく記録するときは「タイトル・日付・曲」だけを入力する（その他は保存後に「編集」で追加）
+ * - 曲は記録・編集のどちらでも1曲以上必須
  * 入力内容は自動で下書き保存され、途中で画面を離れても失われない。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -9,6 +11,7 @@ import { discardDraft, getDraft, type MemoryInput, saveDraft, saveGroup, saveMem
 import { formatFuzzyDate, type FuzzyDate, validateFuzzyDate } from '../../domain/fuzzyDate'
 import type { Grade } from '../../domain/grade'
 import { relationsBrokenByDateChange } from '../../domain/layout'
+import { mergeSituationIntoBody } from '../../domain/migrations'
 import { normalizeText } from '../../domain/search'
 import type { Memory } from '../../domain/types'
 import { useFeedback } from '../components/Feedback'
@@ -32,7 +35,6 @@ interface FormState {
   age: string
   affiliations: string[]
   place: string
-  situation: string
   songs: { musicId: string; listenedFrom: FuzzyDate | null }[]
   groupIds: string[]
   photoIds: string[]
@@ -48,7 +50,6 @@ function fromMemory(archive: Archive, m: Memory): FormState {
     age: m.age,
     affiliations: m.affiliations,
     place: m.place,
-    situation: m.situation,
     songs: (archive.songsByMemory.get(m.id) ?? []).map((l) => ({ musicId: l.musicId, listenedFrom: l.listenedFrom })),
     groupIds: (archive.groupLinksByMemory.get(m.id) ?? []).map((l) => l.groupId),
     photoIds: (archive.photosByOwner.get(m.id) ?? []).filter((p) => p.ownerType === 'memory').map((p) => p.id),
@@ -65,7 +66,6 @@ function emptyForm(musicId: string | null): FormState {
     age: '',
     affiliations: [],
     place: '',
-    situation: '',
     songs: musicId ? [{ musicId, listenedFrom: null }] : [],
     groupIds: [],
     photoIds: [],
@@ -80,6 +80,7 @@ export function MemoryEditPage() {
   const archive = useArchive()
   const navigate = useNavigate()
   const { toast, confirm } = useFeedback()
+  const isNew = !id
   const draftId = id ? `memory:edit:${id}` : 'memory:new'
   const [form, setForm] = useState<FormState | null>(null)
   const [savedDraft, setSavedDraft] = useState<{ payload: FormState; updatedAt: string } | null>(null)
@@ -87,7 +88,7 @@ export function MemoryEditPage() {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [songPicker, setSongPicker] = useState(false)
-  const [openListen, setOpenListen] = useState<string | null>(presetMusic)
+  const [openListen, setOpenListen] = useState<string | null>(null)
   const [newGroup, setNewGroup] = useState('')
   const initialized = useRef(false)
   /** 保存・破棄の処理中は下書きの自動保存を止める（保存後に下書きが復活しないように） */
@@ -144,10 +145,15 @@ export function MemoryEditPage() {
   }
 
   if (savedDraft && !form) {
-    const when = new Date(savedDraft.updatedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    const when = new Date(savedDraft.updatedAt).toLocaleString('ja-JP', {
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
     return (
       <div>
-        <PageHeader title={id ? '思い出を編集' : '思い出を記録'} />
+        <PageHeader title={isNew ? '思い出を記録' : '思い出を編集'} />
         <div className={s.draftAsk}>
           <h1 className={s.draftTitle}>入力途中の内容があります</h1>
           <p className={s.draftText}>
@@ -159,16 +165,21 @@ export function MemoryEditPage() {
               className={f.primary}
               onClick={() => {
                 const photoIds = new Set(archive.snapshot.photos.map((p) => p.id))
-                const draft = savedDraft.payload
-                // 下書きの後で削除された曲・グループ・写真は外す
+                const { situation, ...draft } = savedDraft.payload as FormState & { situation?: unknown }
+                // 下書きの後で削除された曲・グループ・写真は外す。廃止した「当時の状況」は文章へ移す
                 const payload: FormState = {
                   ...draft,
+                  body: mergeSituationIntoBody(draft.body ?? '', situation),
                   songs: draft.songs.filter((x) => archive.musicById.has(x.musicId)),
                   groupIds: draft.groupIds.filter((g) => archive.groupById.has(g)),
                   photoIds: draft.photoIds.filter((p) => photoIds.has(p)),
                 }
                 const needsSong = presetMusic && !payload.songs.some((x) => x.musicId === presetMusic)
-                setForm(needsSong ? { ...payload, songs: [...payload.songs, { musicId: presetMusic, listenedFrom: null }] } : payload)
+                setForm(
+                  needsSong
+                    ? { ...payload, songs: [...payload.songs, { musicId: presetMusic, listenedFrom: null }] }
+                    : payload,
+                )
                 setDirty(true)
               }}
             >
@@ -211,6 +222,7 @@ export function MemoryEditPage() {
     if (!form.title.trim()) e.title = 'タイトルを入力してください'
     const dateError = validateFuzzyDate(form.date)
     if (dateError) e.date = dateError
+    if (!form.songs.some((x) => archive.musicById.has(x.musicId))) e.songs = '曲を1曲以上追加してください'
     for (const song of form.songs) {
       const err = song.listenedFrom && validateFuzzyDate(song.listenedFrom)
       if (err) e[`listen-${song.musicId}`] = `聴き始めた日：${err}`
@@ -254,7 +266,11 @@ export function MemoryEditPage() {
       const result = await saveMemory(db, input, { id, draftId, removeRelationIds })
       void requestPersist()
       toast({
-        message: result.positionReset ? '保存しました。日付が変わったため、表示位置を自動に戻しました' : '保存しました',
+        message: result.positionReset
+          ? '保存しました。日付が変わったため、表示位置を自動に戻しました'
+          : isNew
+            ? '保存しました。文章や写真は「編集」から追加できます'
+            : '保存しました',
       })
       navigate(`/memory/${result.id}`, { replace: true })
     } catch (err) {
@@ -285,8 +301,11 @@ export function MemoryEditPage() {
     setNewGroup('')
     const existing = archive.snapshot.groups.find((g) => normalizeText(g.name) === normalizeText(name))
     try {
-      const groupId = existing?.id ?? (await saveGroup(db, { name, description: '', date: null, frameMode: 'auto', photoIds: [] }))
-      setForm((cur) => (cur && !cur.groupIds.includes(groupId) ? { ...cur, groupIds: [...cur.groupIds, groupId] } : cur))
+      const groupId =
+        existing?.id ?? (await saveGroup(db, { name, description: '', date: null, frameMode: 'auto', photoIds: [] }))
+      setForm((cur) =>
+        cur && !cur.groupIds.includes(groupId) ? { ...cur, groupIds: [...cur.groupIds, groupId] } : cur,
+      )
       setDirty(true)
     } catch (err) {
       setNewGroup(name)
@@ -296,7 +315,7 @@ export function MemoryEditPage() {
 
   return (
     <div>
-      <PageHeader title={id ? '思い出を編集' : '思い出を記録'} fallback={id ? `/memory/${id}` : '/'} />
+      <PageHeader title={isNew ? '思い出を記録' : '思い出を編集'} fallback={id ? `/memory/${id}` : '/'} />
       <form
         className={s.form}
         onSubmit={(e) => {
@@ -327,19 +346,12 @@ export function MemoryEditPage() {
           <FuzzyDateInput value={form.date} onChange={(date) => update({ date })} />
         </div>
 
-        <label className={f.field}>
-          <span className={f.label}>文章</span>
-          <textarea
-            className={f.textarea}
-            value={form.body}
-            onChange={(e) => update({ body: e.target.value })}
-            placeholder="そのとき何があったか、どんな気持ちだったか"
-            rows={6}
-          />
-        </label>
-
-        <section className={f.section}>
-          <h2 className={f.sectionTitle}>関連する曲</h2>
+        <section className={f.section} data-error={errors.songs ? '' : undefined}>
+          <h2 className={f.sectionTitle}>
+            <span>
+              曲 <span className={f.required}>必須</span>
+            </span>
+          </h2>
           {form.songs.length > 0 && (
             <ul className={s.songs}>
               {form.songs.map((song, i) => {
@@ -376,7 +388,7 @@ export function MemoryEditPage() {
                         </button>
                       </span>
                     </div>
-                    {openListen === song.musicId ? (
+                    {isNew ? null : openListen === song.musicId ? (
                       <div className={s.listen}>
                         <span className={f.label}>この曲を聴き始めた日</span>
                         <FuzzyDateInput
@@ -387,10 +399,20 @@ export function MemoryEditPage() {
                           label="聴き始めた日"
                         />
                         <div className={f.row} style={{ marginTop: 6 }}>
-                          <button type="button" className={`${f.ghost} ${f.small}`} style={{ flex: 'none' }} onClick={() => updateSong(song.musicId, { listenedFrom: null })}>
+                          <button
+                            type="button"
+                            className={`${f.ghost} ${f.small}`}
+                            style={{ flex: 'none' }}
+                            onClick={() => updateSong(song.musicId, { listenedFrom: null })}
+                          >
                             指定しない
                           </button>
-                          <button type="button" className={`${f.button} ${f.small}`} style={{ flex: 'none' }} onClick={() => setOpenListen(null)}>
+                          <button
+                            type="button"
+                            className={`${f.button} ${f.small}`}
+                            style={{ flex: 'none' }}
+                            onClick={() => setOpenListen(null)}
+                          >
                             閉じる
                           </button>
                         </div>
@@ -400,11 +422,16 @@ export function MemoryEditPage() {
                         type="button"
                         className={s.listenToggle}
                         onClick={() => {
-                          if (!song.listenedFrom) updateSong(song.musicId, { listenedFrom: form.date.end ? { start: form.date.start } : form.date })
+                          if (!song.listenedFrom)
+                            updateSong(song.musicId, {
+                              listenedFrom: form.date.end ? { start: form.date.start } : form.date,
+                            })
                           setOpenListen(song.musicId)
                         }}
                       >
-                        {song.listenedFrom ? `聴き始めた日：${formatListen(song.listenedFrom)}` : '聴き始めた日を記録する'}
+                        {song.listenedFrom
+                          ? `聴き始めた日：${formatListen(song.listenedFrom)}`
+                          : '聴き始めた日を記録する'}
                       </button>
                     )}
                     {listenError && <span className={f.error}>{listenError}</span>}
@@ -417,120 +444,141 @@ export function MemoryEditPage() {
             <Icon name="plus" size={16} />
             曲を追加
           </button>
-        </section>
-
-        <section className={f.section}>
-          <h2 className={f.sectionTitle}>写真</h2>
-          <PhotoEditor
-            photoIds={form.photoIds}
-            coverPhotoId={form.coverPhotoId}
-            onChange={(photoIds, coverPhotoId) => update({ photoIds, coverPhotoId })}
-            onAdd={(ids) => {
-              setForm((cur) => (cur ? { ...cur, photoIds: [...cur.photoIds, ...ids] } : cur))
-              setDirty(true)
-            }}
-            ownerType="draft"
-            ownerId={draftId}
-          />
-        </section>
-
-        <section className={f.section}>
-          <h2 className={f.sectionTitle}>期間グループ</h2>
-          <p className={f.hint} style={{ marginBottom: 10 }}>
-            日付が離れていても、同じ時期のまとまりとして整理できます。複数選べます。
-          </p>
-          {archive.snapshot.groups.length > 0 && (
-            <div className={f.chips} style={{ marginBottom: 10 }}>
-              {archive.snapshot.groups.map((g) => {
-                const on = form.groupIds.includes(g.id)
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    className={f.chip}
-                    aria-pressed={on}
-                    onClick={() => update({ groupIds: on ? form.groupIds.filter((x) => x !== g.id) : [...form.groupIds, g.id] })}
-                  >
-                    {g.name}
-                  </button>
-                )
-              })}
-            </div>
+          {errors.songs && (
+            <p className={f.error} style={{ marginTop: 8 }}>
+              {errors.songs}
+            </p>
           )}
-          <div className={f.row}>
-            <input
-              className={f.input}
-              placeholder="新しいグループ名（例：高校時代）"
-              aria-label="新しいグループ名"
-              value={newGroup}
-              onChange={(e) => setNewGroup(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  createGroup()
-                }
-              }}
-            />
-            <button type="button" className={`${f.button} ${f.small}`} style={{ flex: 'none' }} onClick={createGroup} disabled={!newGroup.trim()}>
-              作成して追加
-            </button>
-          </div>
         </section>
 
-        <section className={f.section}>
-          <h2 className={f.sectionTitle}>当時のこと</h2>
-          <div className={f.field}>
-            <span className={f.label}>学年・立場</span>
-            <GradePicker value={form.grade} onChange={(grade) => update({ grade })} />
-          </div>
-          <label className={f.field}>
-            <span className={f.label}>年齢</span>
-            <input
-              className={f.input}
-              value={form.age}
-              onChange={(e) => update({ age: e.target.value })}
-              placeholder="例：15、15〜16"
-              inputMode="text"
-              maxLength={20}
-            />
-          </label>
-          <div className={f.field}>
-            <span className={f.label}>所属（学校・部活動など）</span>
-            <TagInput
-              values={form.affiliations}
-              onChange={(affiliations) => update({ affiliations })}
-              suggestions={suggestions.affiliations}
-              placeholder="例：○○高校、吹奏楽部"
-              label="所属を追加"
-            />
-          </div>
-          <label className={f.field}>
-            <span className={f.label}>場所</span>
-            <input
-              className={f.input}
-              list="place-suggestions"
-              value={form.place}
-              onChange={(e) => update({ place: e.target.value })}
-              placeholder="例：地元の駅前"
-            />
-            <datalist id="place-suggestions">
-              {suggestions.places.map((p) => (
-                <option key={p} value={p} />
-              ))}
-            </datalist>
-          </label>
-          <label className={f.field}>
-            <span className={f.label}>当時の状況</span>
-            <textarea
-              className={f.textarea}
-              style={{ minHeight: 80 }}
-              value={form.situation}
-              onChange={(e) => update({ situation: e.target.value })}
-              placeholder="例：受験の直前で、毎晩この曲を聴いていた"
-              rows={3}
-            />
-          </label>
-        </section>
+        {isNew ? (
+          <p className={s.later}>
+            文章・写真・期間グループ・当時のこと（学年・年齢・所属・場所）は、保存したあと「編集」から追加できます。
+          </p>
+        ) : (
+          <>
+            <label className={f.field}>
+              <span className={f.label}>文章</span>
+              <textarea
+                className={f.textarea}
+                value={form.body}
+                onChange={(e) => update({ body: e.target.value })}
+                placeholder="そのとき何があったか、どんな気持ちだったか"
+                rows={6}
+              />
+            </label>
+
+            <section className={f.section}>
+              <h2 className={f.sectionTitle}>写真</h2>
+              <PhotoEditor
+                photoIds={form.photoIds}
+                coverPhotoId={form.coverPhotoId}
+                onChange={(photoIds, coverPhotoId) => update({ photoIds, coverPhotoId })}
+                onAdd={(ids) => {
+                  setForm((cur) => (cur ? { ...cur, photoIds: [...cur.photoIds, ...ids] } : cur))
+                  setDirty(true)
+                }}
+                ownerType="draft"
+                ownerId={draftId}
+              />
+            </section>
+
+            <section className={f.section}>
+              <h2 className={f.sectionTitle}>期間グループ</h2>
+              <p className={f.hint} style={{ marginBottom: 10 }}>
+                日付が離れていても、同じ時期のまとまりとして整理できます。複数選べます。
+              </p>
+              {archive.snapshot.groups.length > 0 && (
+                <div className={f.chips} style={{ marginBottom: 10 }}>
+                  {archive.snapshot.groups.map((g) => {
+                    const on = form.groupIds.includes(g.id)
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        className={f.chip}
+                        aria-pressed={on}
+                        onClick={() =>
+                          update({ groupIds: on ? form.groupIds.filter((x) => x !== g.id) : [...form.groupIds, g.id] })
+                        }
+                      >
+                        {g.name}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              <div className={f.row}>
+                <input
+                  className={f.input}
+                  placeholder="新しいグループ名（例：高校時代）"
+                  aria-label="新しいグループ名"
+                  value={newGroup}
+                  onChange={(e) => setNewGroup(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      createGroup()
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className={`${f.button} ${f.small}`}
+                  style={{ flex: 'none' }}
+                  onClick={createGroup}
+                  disabled={!newGroup.trim()}
+                >
+                  作成して追加
+                </button>
+              </div>
+            </section>
+
+            <section className={f.section}>
+              <h2 className={f.sectionTitle}>当時のこと</h2>
+              <div className={f.field}>
+                <span className={f.label}>学年・立場</span>
+                <GradePicker value={form.grade} onChange={(grade) => update({ grade })} />
+              </div>
+              <label className={f.field}>
+                <span className={f.label}>年齢</span>
+                <input
+                  className={f.input}
+                  value={form.age}
+                  onChange={(e) => update({ age: e.target.value })}
+                  placeholder="例：15、15〜16"
+                  inputMode="text"
+                  maxLength={20}
+                />
+              </label>
+              <div className={f.field}>
+                <span className={f.label}>所属（学校・部活動など）</span>
+                <TagInput
+                  values={form.affiliations}
+                  onChange={(affiliations) => update({ affiliations })}
+                  suggestions={suggestions.affiliations}
+                  placeholder="例：○○高校、吹奏楽部"
+                  label="所属を追加"
+                />
+              </div>
+              <label className={f.field}>
+                <span className={f.label}>場所</span>
+                <input
+                  className={f.input}
+                  list="place-suggestions"
+                  value={form.place}
+                  onChange={(e) => update({ place: e.target.value })}
+                  placeholder="例：地元の駅前"
+                />
+                <datalist id="place-suggestions">
+                  {suggestions.places.map((p) => (
+                    <option key={p} value={p} />
+                  ))}
+                </datalist>
+              </label>
+            </section>
+          </>
+        )}
 
         <div className={s.footer}>
           <button type="button" className={f.ghost} onClick={discard}>
@@ -548,7 +596,8 @@ export function MemoryEditPage() {
         excludeIds={form.songs.map((x) => x.musicId)}
         onPick={(musicId) => {
           setSongPicker(false)
-          if (!form.songs.some((x) => x.musicId === musicId)) update({ songs: [...form.songs, { musicId, listenedFrom: null }] })
+          if (!form.songs.some((x) => x.musicId === musicId))
+            update({ songs: [...form.songs, { musicId, listenedFrom: null }] })
         }}
       />
     </div>

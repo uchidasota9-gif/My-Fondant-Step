@@ -103,6 +103,17 @@ export function parseItunesResponse(json: unknown): SongCandidate[] {
   return result
 }
 
+/**
+ * 検索 URL を作る。
+ * 注意：`media=music` を付けると、iPhone のブラウザからの要求は結果の代わりに
+ * ミュージックアプリ用の `musics://` へ転送され（301）、ブラウザでは検索できなくなる。
+ * `entity=song` だけで曲に絞り込めるので、`media` は指定しない。
+ */
+export function buildSearchUrl(term: string): string {
+  const params = new URLSearchParams({ term: term.trim(), country: 'JP', entity: 'song', limit: '25', lang: 'ja_jp' })
+  return `${ENDPOINT}?${params}`
+}
+
 export const itunesProvider: SongSearchProvider = {
   name: 'Apple iTunes Search API',
   async search(term, signal) {
@@ -113,10 +124,9 @@ export const itunesProvider: SongSearchProvider = {
     }
     await wait(lastRequestAt + MIN_INTERVAL_MS - Date.now(), signal)
     lastRequestAt = Date.now()
-    const params = new URLSearchParams({ term: q, country: 'JP', media: 'music', entity: 'song', limit: '25', lang: 'ja_jp' })
     let res: Response
     try {
-      res = await fetch(`${ENDPOINT}?${params}`, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
+      res = await fetch(buildSearchUrl(q), { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
     } catch (e) {
       if ((e as Error).name === 'AbortError') throw e
       throw new SongSearchError('failed', '曲検索サービスに接続できませんでした。時間をおいて試すか、手入力で登録してください')

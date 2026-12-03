@@ -66,7 +66,6 @@ export interface MemoryInput {
   age: string
   affiliations: string[]
   place: string
-  situation: string
   /** 並び順どおり（先頭が代表曲） */
   songs: { musicId: string; listenedFrom: FuzzyDate | null }[]
   groupIds: string[]
@@ -119,7 +118,6 @@ export async function saveMemory(
       age: input.age.trim(),
       affiliations: dedupeStrings(input.affiliations),
       place: input.place.trim(),
-      situation: input.situation,
       placement,
       coverPhotoId: input.coverPhotoId && keptPhotoIds.includes(input.coverPhotoId) ? input.coverPhotoId : null,
       createdAt: existing?.createdAt ?? now,

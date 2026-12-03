@@ -160,9 +160,10 @@ function PointInput({
   )
 }
 
+/** 新しく入力するときの日付（年月。必要なら日付・季節・年・期間に切り替えられる） */
 export function defaultDate(): FuzzyDate {
   const t = todayPoint()
-  return { start: { p: 'day', y: t.y, m: t.m, d: t.d } }
+  return { start: { p: 'month', y: t.y, m: t.m } }
 }
 
 export function FuzzyDateInput({

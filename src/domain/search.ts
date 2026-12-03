@@ -102,7 +102,6 @@ export function buildSearchIndex(s: ArchiveSnapshot): SearchIndex {
       m.title,
       m.body,
       m.place,
-      m.situation,
       m.affiliations.join(' '),
       formatGrade(m.grade),
       ...(musicByMemory.get(m.id) ?? []).map((x) => musicText.get(x.id) ?? ''),

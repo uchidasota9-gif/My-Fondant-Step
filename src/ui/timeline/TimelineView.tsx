@@ -179,12 +179,14 @@ const MemoryRow = memo(function MemoryRow({
         <Artwork music={music} size={48} />
         <span className={s.cardText}>
           <span className={s.cardTitle}>{memory.title}</span>
-          {music && (
+          {music ? (
             <span className={s.cardSong}>
               {music.title}
               {music.artist && <span className={s.cardArtist}>{music.artist}</span>}
               {songs.length > 1 && <span className={s.more}>ほか{songs.length - 1}曲</span>}
             </span>
+          ) : (
+            <span className={s.noSong}>曲未設定</span>
           )}
           {labels.length > 0 && (
             <span className={s.labels}>

@@ -34,11 +34,13 @@ export function MemoryListItem({
       <span className={s.text}>
         <span className={s.date}>{formatFuzzyDate(memory.date)}</span>
         <span className={s.title}>{memory.title}</span>
-        {music && (
+        {music ? (
           <span className={s.song}>
             {music.title}
             <span className={s.artist}>{music.artist}</span>
           </span>
+        ) : (
+          <span className={s.noSong}>曲未設定</span>
         )}
         {extra}
       </span>

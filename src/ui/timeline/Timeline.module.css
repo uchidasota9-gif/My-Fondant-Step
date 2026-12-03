@@ -297,6 +297,11 @@
   margin-left: 0.6em;
 }
 
+.noSong {
+  font-size: 12px;
+  color: var(--pencil);
+}
+
 .more {
   color: var(--pencil);
   margin-left: 0.6em;

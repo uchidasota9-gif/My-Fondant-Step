@@ -10,6 +10,7 @@
 import { unzipSync } from 'fflate'
 import type { ArchiveDB } from '../db/db'
 import { computeLayout } from '../domain/layout'
+import { withoutSituation } from '../domain/migrations'
 import { normalizeText } from '../domain/search'
 import type { Memory, MemoryGroup, MemoryMusic, Music, OrderRelation, PeriodGroup, Photo, SettingRow } from '../domain/types'
 import {
@@ -155,7 +156,8 @@ function cleanBackupData(
   verified: Map<string, Uint8Array>,
   warnings: string[],
 ): { data: BackupData; photoFiles: Map<string, { full: Uint8Array; thumb: Uint8Array }> } {
-  const memories = dedupeById(raw.memories, '思い出', warnings)
+  // 古いバックアップの「当時の状況」は文章の末尾に移す
+  const memories = dedupeById(raw.memories, '思い出', warnings).map(withoutSituation)
   const music = dedupeById(raw.music, '曲', warnings)
   const groups = dedupeById(raw.groups, 'グループ', warnings)
   const memoryIds = new Set(memories.map((m) => m.id))

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mockItunes, setDate } from './helpers.ts'
+import { addSong, mockItunes, setDate } from './helpers.ts'
 
 test('曲を検索して追加し、手入力の曲も追加し、聴き始めた日を思い出とは別に記録できる', async ({ page }) => {
   await mockItunes(page)
@@ -23,7 +23,11 @@ test('曲を検索して追加し、手入力の曲も追加し、聴き始め�
   await sheet.getByRole('button', { name: 'この曲を登録して追加' }).click()
   await expect(page.getByText('校歌')).toBeVisible()
 
-  // 曲ごとに聴き始めた日を記録（思い出の日付とは別）
+  await page.getByRole('button', { name: '保存する' }).click()
+  await expect(page.getByRole('heading', { name: '入学式の帰り道' })).toBeVisible()
+
+  // 曲ごとに聴き始めた日を記録（思い出の日付とは別。保存後の「編集」で入力する）
+  await page.getByRole('link', { name: '編集' }).click()
   await page.getByRole('button', { name: '聴き始めた日を記録する' }).first().click()
   const listen = page.locator('[class*="listen"]').first()
   await setDate(page, { p: 'day', y: 2024, m: 4, d: 10 }, '聴き始めた日', listen)
@@ -31,9 +35,10 @@ test('曲を検索して追加し、手入力の曲も追加し、聴き始め�
   await expect(page.getByText('聴き始めた日：2024年4月10日')).toBeVisible()
   await page.getByRole('button', { name: '保存する' }).click()
 
+  // 詳細ページ：思い出の日付と、曲ごとの聴き始めた日が別々に表示される
+  await expect(page.getByRole('link', { name: /チェリー.*聴き始めた日：2024年4月10日/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /校歌.*聴き始めた日：未記録/ })).toBeVisible()
   await expect(page.getByText('2024年4月12日').first()).toBeVisible()
-  await expect(page.getByText('聴き始めた日：2024年4月10日')).toBeVisible()
-  await expect(page.getByText('聴き始めた日：未記録')).toBeVisible()
 })
 
 test('同じ曲を複数の思い出に関連付けでき、解除しても曲と思い出は残る', async ({ page }) => {
@@ -47,9 +52,9 @@ test('同じ曲を複数の思い出に関連付けでき、解除しても曲�
   await expect(page.getByRole('heading', { name: '高嶺の花子さん' })).toBeVisible()
   await expect(page.getByRole('link', { name: /Apple Music で開く/ })).toHaveAttribute('href', /music\.apple\.com/)
 
-  // この曲の思い出を記録（曲が追加済み・聴き始めた日の入力が開いている）
+  // この曲の思い出を記録（曲が追加済みの状態で、タイトルと日付だけを入力する）
   await page.getByRole('link', { name: 'この曲の思い出を記録' }).click()
-  await expect(page.getByText('この曲を聴き始めた日')).toBeVisible()
+  await expect(page.locator('form').getByText('高嶺の花子さん')).toBeVisible()
   await page.getByPlaceholder('例：入学式の帰り道').fill('夏の帰り道')
   await setDate(page, { p: 'season', y: 2014, s: '夏' })
   await page.getByRole('button', { name: '保存する' }).click()
@@ -63,14 +68,19 @@ test('同じ曲を複数の思い出に関連付けでき、解除しても曲�
   const add = page.getByRole('dialog', { name: '曲を追加' })
   await add.getByRole('tab', { name: /登録済み/ }).click()
   await add.getByRole('button', { name: /高嶺の花子さん/ }).click()
+  await addSong(page, 'もう1曲')
   await page.getByRole('button', { name: '保存する' }).click()
   await expect(page.getByRole('heading', { name: '十年後の再会' })).toBeVisible()
 
   // 曲のページに2件の思い出
   await page.getByRole('link', { name: /高嶺の花子さん/ }).click()
   await expect(page.getByText('この曲の思い出（2）')).toBeVisible()
-  // 1件の関連付けを解除しても曲と思い出は残る
+  // ほかに曲がない思い出からは解除できない（曲は1曲以上必須）
   await page.getByRole('button', { name: '解除' }).first().click()
+  await expect(page.getByText('思い出には曲が1曲以上必要です').first()).toBeVisible()
+  await expect(page.getByText('この曲の思い出（2）')).toBeVisible()
+  // ほかに曲がある思い出からは解除でき、曲と思い出は残る
+  await page.getByRole('button', { name: '解除' }).nth(1).click()
   await expect(page.getByText('この曲の思い出（1）')).toBeVisible()
   await page.goto('#/songs')
   await expect(page.getByText('高嶺の花子さん')).toBeVisible()
@@ -101,4 +111,24 @@ test('曲検索に失敗しても手入力で登録できる', async ({ page }) 
   await page.getByRole('button', { name: '登録済みの曲を使う' }).click()
   await page.goto('#/songs')
   await expect(page.locator('a[href*="#/songs/"]')).toHaveCount(1)
+})
+
+test.describe('iPhone のブラウザ', () => {
+  test.use({
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+  })
+
+  test('曲を検索できる（iPhone で転送される指定を使わない）', async ({ page }) => {
+    await mockItunes(page)
+    const requests: string[] = []
+    page.on('request', (r) => r.url().includes('itunes.apple.com') && requests.push(r.url()))
+    await page.goto('#/songs')
+    await page.getByRole('button', { name: '曲を登録' }).click()
+    const sheet = page.getByRole('dialog', { name: '曲を登録' })
+    await sheet.getByLabel('曲名・アーティスト名で検索').fill('チェリー')
+    await expect(sheet.getByText('インディゴ地平線')).toBeVisible()
+    expect(requests.length).toBeGreaterThan(0)
+    for (const url of requests) expect(new URL(url).searchParams.has('media')).toBe(false)
+  })
 })

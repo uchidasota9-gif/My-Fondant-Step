@@ -138,3 +138,14 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* 新しく記録するときの「あとで追加できます」の案内 */
+.later {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-m);
+  background: var(--fog);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--graphite);
+}

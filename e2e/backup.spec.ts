@@ -5,9 +5,9 @@ import { createMemory, expectOrder, makeJpeg, setDate, timelineTitles } from './
 
 async function buildArchive(page: Page) {
   // 写真2枚・手入力の曲（聴き始めた日つき）・グループ付きの思い出
-  await page.goto('#/memory/new')
-  await page.getByPlaceholder('例：入学式の帰り道').fill('写真と曲のある日')
-  await setDate(page, { p: 'day', y: 2018, m: 7, d: 7 })
+  // 記録はタイトル・日付・曲だけで行い、残りは「編集」で追加する
+  await createMemory(page, { title: '写真と曲のある日', date: { p: 'day', y: 2018, m: 7, d: 7 }, song: '夏の歌' })
+  await page.getByRole('link', { name: '詳しく書く' }).click()
   await page.getByPlaceholder('そのとき何があったか、どんな気持ちだったか').fill('七夕の夜。')
   await page
     .locator('input[type=file][accept="image/*"]')
@@ -17,21 +17,16 @@ async function buildArchive(page: Page) {
     ])
   await expect(page.locator('ul[class*="grid"] li')).toHaveCount(2)
   await page.locator('ul[class*="grid"] li').nth(1).getByRole('button', { name: '代表写真にする' }).click()
-  await page.getByRole('button', { name: '曲を追加' }).click()
-  const sheet = page.getByRole('dialog', { name: '曲を追加' })
-  await sheet.getByRole('tab', { name: '手入力' }).click()
-  await sheet.getByLabel('曲名').fill('夏の歌')
-  await sheet.getByLabel('アーティスト').fill('友人のバンド')
-  await sheet.getByRole('button', { name: 'この曲を登録して追加' }).click()
   await page.getByRole('button', { name: '聴き始めた日を記録する' }).click()
   await setDate(page, { p: 'month', y: 2018, m: 6 }, '聴き始めた日', page.locator('[class*="listen"]').first())
   await page.getByPlaceholder('新しいグループ名（例：高校時代）').fill('社会人一年目')
   await page.getByRole('button', { name: '作成して追加' }).click()
   await page.getByRole('button', { name: '保存する' }).click()
   await expect(page.getByRole('heading', { name: '写真と曲のある日' })).toBeVisible()
+  await expect(page.getByText('七夕の夜。')).toBeVisible()
 
-  await createMemory(page, { title: '夏のどこか', date: { p: 'season', y: 2018, s: '夏', approx: true } })
-  await createMemory(page, { title: '冬休み', date: { p: 'season', y: 2018, s: '冬' } })
+  await createMemory(page, { title: '夏のどこか', date: { p: 'season', y: 2018, s: '夏', approx: true }, song: '夏の歌' })
+  await createMemory(page, { title: '冬休み', date: { p: 'season', y: 2018, s: '冬' }, song: '夏の歌' })
   // 前後関係：「夏のどこか」を「写真と曲のある日」より前に
   await page.getByRole('group', { name: '関係の種類' }).getByRole('button', { name: '前', exact: true })
   await page.goto('./')

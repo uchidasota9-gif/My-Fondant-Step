@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { createMemory, makeJpeg, setDate } from './helpers.ts'
+import { createMemory, makeJpeg } from './helpers.ts'
 
 test('複数の写真を追加し、代表写真の選択・並び替え・削除ができる', async ({ page }) => {
-  await page.goto('#/memory/new')
+  // 写真は、記録したあとの「編集」で追加する
+  await createMemory(page, { title: '写真の多い日', date: { p: 'day', y: 2023, m: 8, d: 1 } })
+  await page.getByRole('link', { name: '詳しく書く' }).click()
   const images = [await makeJpeg(page, 10, 3000, 2000), await makeJpeg(page, 120), await makeJpeg(page, 240)]
-  await page.getByPlaceholder('例：入学式の帰り道').fill('写真の多い日')
-  await setDate(page, { p: 'day', y: 2023, m: 8, d: 1 })
   await page
     .locator('input[type=file][accept="image/*"]')
     .setInputFiles(images.map((buffer, i) => ({ name: `photo${i}.jpg`, mimeType: 'image/jpeg', buffer })))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { artworkAt, parseItunesResponse, safeUrl, isAppleMusicHost } from './songSearch'
+import { artworkAt, buildSearchUrl, isAppleMusicHost, parseItunesResponse, safeUrl } from './songSearch'
 
 describe('iTunes の検索結果', () => {
   it('曲だけを取り出し、URL を検証する', () => {
@@ -31,5 +31,16 @@ describe('iTunes の検索結果', () => {
       'https://is1-ssl.mzstatic.com/image/thumb/a/b.jpg/300x300bb.jpg',
     )
     expect(safeUrl('https://evil.com/music.apple.com', isAppleMusicHost)).toBeNull()
+  })
+})
+
+describe('検索 URL', () => {
+  it('iPhone で musics:// に転送される media=music を付けない', () => {
+    const url = new URL(buildSearchUrl('  スピッツ チェリー '))
+    expect(url.origin + url.pathname).toBe('https://itunes.apple.com/search')
+    expect(url.searchParams.get('term')).toBe('スピッツ チェリー')
+    expect(url.searchParams.get('entity')).toBe('song')
+    expect(url.searchParams.get('country')).toBe('JP')
+    expect(url.searchParams.has('media')).toBe(false)
   })
 })

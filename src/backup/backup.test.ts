@@ -215,3 +215,29 @@ describe('分割ファイルの整合性', () => {
     await expect(readBackupFiles([files[0], tampered, ...files.slice(2)])).rejects.toThrow(/一致しません/)
   })
 })
+
+describe('古い形式のバックアップ', () => {
+  it('「当時の状況」を含むバックアップを復元すると、内容は文章へ移る', async () => {
+    const source = freshDb()
+    const ids = await seedArchive(source)
+    const { files } = await createBackup(source)
+    const entries = unzipSync(new Uint8Array(await files[0].arrayBuffer()))
+    // 旧バージョンのアプリが書き出した data.json を再現する
+    const data = JSON.parse(new TextDecoder().decode(entries['data.json']))
+    for (const m of data.memories) m.situation = m.id === ids.m1 ? '受験の直前だった' : ''
+    entries['data.json'] = strToU8(JSON.stringify(data))
+    const manifest = JSON.parse(new TextDecoder().decode(entries['manifest.json']))
+    const { sha256Hex } = await import('./format')
+    manifest.files = await Promise.all(
+      manifest.files.map(async (f: { path: string }) => ({ ...f, size: entries[f.path].byteLength, sha256: await sha256Hex(entries[f.path]) })),
+    )
+    entries['manifest.json'] = strToU8(JSON.stringify(manifest))
+    const target = freshDb()
+    await restoreInto(target, [new File([zipSync(entries) as Uint8Array<ArrayBuffer>], 'old.zip')], 'replace')
+    const m1 = (await target.memories.get(ids.m1)) as unknown as Record<string, unknown>
+    expect(m1.body).toBe('桜がきれいだった\n\n（当時の状況）\n受験の直前だった')
+    expect('situation' in m1).toBe(false)
+    const m2 = (await target.memories.get(ids.m2)) as unknown as Record<string, unknown>
+    expect('situation' in m2).toBe(false)
+  })
+})

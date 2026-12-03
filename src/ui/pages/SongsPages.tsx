@@ -136,9 +136,20 @@ export function SongDetailPage() {
   const year = music.releaseDate ? new Date(music.releaseDate).getFullYear() : null
 
   const remove = async () => {
+    // この曲だけが関連付けられている思い出は「曲未設定」になる
+    const onlySong = links.filter((l) => (archive.songsByMemory.get(l.memoryId)?.length ?? 0) <= 1).length
     const ok = await confirm({
       title: `「${music.title}」を削除しますか？`,
-      message: `この曲と思い出${links.length}件との関連付けも解除されます。思い出そのものは削除されません。`,
+      message: (
+        <>
+          <p>この曲と思い出{links.length}件との関連付けも解除されます。思い出そのものは削除されません。</p>
+          {onlySong > 0 && (
+            <p>
+              このうち{onlySong}件は、ほかに曲がないため「曲未設定」になります。編集するときに別の曲を選んでください。
+            </p>
+          )}
+        </>
+      ),
       confirmLabel: '削除する',
       danger: true,
     })
@@ -200,6 +211,13 @@ export function SongDetailPage() {
                         type="button"
                         className={`${f.ghost} ${f.small}`}
                         onClick={async () => {
+                          if ((archive.songsByMemory.get(m.id)?.length ?? 0) <= 1) {
+                            toast({
+                              message: '思い出には曲が1曲以上必要です。思い出に別の曲を追加してから解除してください',
+                              tone: 'error',
+                            })
+                            return
+                          }
                           await unlinkMusic(db, link.id)
                           toast({
                             message: '関連付けを解除しました（思い出は残っています）',

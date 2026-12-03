@@ -25,7 +25,6 @@ export function memoryInput(overrides: Partial<MemoryInput> = {}): MemoryInput {
     age: '15',
     affiliations: ['○○高校'],
     place: '体育館',
-    situation: '',
     songs: [],
     groupIds: [],
     photoIds: [],

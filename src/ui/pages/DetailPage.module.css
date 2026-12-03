@@ -185,3 +185,23 @@
   width: calc(100% + 2 * var(--page-x));
   border-radius: 0;
 }
+
+/* 文章がまだないときの「あとで追加できます」の案内 */
+.later {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 14px;
+  margin-bottom: 24px;
+  border-radius: var(--radius-m);
+  background: var(--fog);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--graphite);
+}
+
+.noSong {
+  font-size: 14px;
+  color: var(--danger);
+  margin-bottom: 20px;
+}

@@ -22,7 +22,6 @@ function memory(id: string, title: string, date: FuzzyDate, extra: Partial<Memor
     age: '',
     affiliations: [],
     place: '',
-    situation: '',
     placement: { posKey: null, tieOrder: 0, locked: false },
     coverPhotoId: null,
     createdAt: now,
