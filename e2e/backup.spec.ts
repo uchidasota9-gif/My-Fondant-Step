@@ -1,10 +1,10 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
-import { createMemory, expectOrder, makeJpeg, setDate, timelineTitles } from './helpers.ts'
+import { createMemory, expectOrder, makeJpeg, timelineTitles } from './helpers.ts'
 
 async function buildArchive(page: Page) {
-  // 写真2枚・手入力の曲（聴き始めた日つき）・グループ付きの思い出
+  // 写真2枚・手入力の曲・グループ付きの思い出（曲はフォルダにも入れる）
   // 記録はタイトル・日付・曲だけで行い、残りは「編集」で追加する
   await createMemory(page, { title: '写真と曲のある日', date: { p: 'day', y: 2018, m: 7, d: 7 }, song: '夏の歌' })
   await page.getByRole('link', { name: '詳しく書く' }).click()
@@ -17,8 +17,6 @@ async function buildArchive(page: Page) {
     ])
   await expect(page.locator('ul[class*="grid"] li')).toHaveCount(2)
   await page.locator('ul[class*="grid"] li').nth(1).getByRole('button', { name: '代表写真にする' }).click()
-  await page.getByRole('button', { name: '聴き始めた日を記録する' }).click()
-  await setDate(page, { p: 'month', y: 2018, m: 6 }, '聴き始めた日', page.locator('[class*="listen"]').first())
   await page.getByPlaceholder('新しいグループ名（例：高校時代）').fill('社会人一年目')
   await page.getByRole('button', { name: '作成して追加' }).click()
   await page.getByRole('button', { name: '保存する' }).click()
@@ -38,6 +36,14 @@ async function buildArchive(page: Page) {
   // ロック
   await page.getByRole('button', { name: 'ロック', exact: true }).click()
   await expect(page.getByText('ロック中のため、位置は変更できません。')).toBeVisible()
+  // 曲をフォルダに入れる
+  await page.goto('#/songs')
+  await page.getByRole('button', { name: '「夏の歌」のメニュー' }).click()
+  await page.getByRole('dialog', { name: '夏の歌' }).getByRole('button', { name: /フォルダに追加/ }).click()
+  await page.getByLabel('新しいフォルダの名前').fill('夏のフォルダ')
+  await page.getByRole('button', { name: '作って追加' }).click()
+  await expect(page.getByRole('dialog', { name: 'フォルダに追加' }).getByRole('button', { name: /夏のフォルダ/ })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('dialog', { name: 'フォルダに追加' }).getByRole('button', { name: '閉じる' }).click()
   // 季節テーマ
   await page.goto('#/settings')
   await page.getByRole('group', { name: '季節のテーマ' }).getByRole('button', { name: '春' }).click()
@@ -77,13 +83,13 @@ test('写真を含めてバックアップし、別の端末（空の環境）�
   await expect(device.getByText('最初の思い出を記録しましょう')).toBeVisible()
   await chooseBackup(device, path)
   await expect(device.getByText('バックアップの内容', { exact: true })).toBeVisible()
-  await expect(device.getByText(/思い出 3件・曲 1曲・グループ 1件・写真 2枚・前後関係 1件/)).toBeVisible()
+  await expect(device.getByText(/思い出 3件・曲 1曲・グループ 1件・写真 2枚・前後関係 1件・フォルダ 1件/)).toBeVisible()
   await device.getByLabel('この端末のデータをバックアップの内容に置き換える').check()
   await device.getByRole('button', { name: '置き換えて復元' }).click()
   await device.getByRole('alertdialog').getByRole('button', { name: '置き換える' }).click()
   await expect(device.getByText('復元しました')).toBeVisible()
 
-  // 再読み込みしても、並び順・写真・曲・聴き始めた日・グループ・前後関係・ロック・設定が残っている
+  // 再読み込みしても、並び順・写真・曲・フォルダ・グループ・前後関係・ロック・設定が残っている
   await device.reload()
   await expect(device.locator('html')).toHaveAttribute('data-season', 'spring')
   await device.goto('http://localhost:4173/')
@@ -92,12 +98,13 @@ test('写真を含めてバックアップし、別の端末（空の環境）�
   await device.locator('[data-memory-id]').filter({ hasText: '写真と曲のある日' }).locator('a').click()
   await expect(device.getByRole('button', { name: /写真 \d を大きく表示/ })).toHaveCount(2)
   await expect(device.locator('[class*="gallery"] img').first()).toBeVisible()
-  await expect(device.getByText('聴き始めた日：2018年6月')).toBeVisible()
   await expect(device.getByRole('link', { name: '社会人一年目' })).toBeVisible()
   await expect(device.getByText('この記録は「夏のどこか」より後')).toBeVisible()
   await device.goto('http://localhost:4173/')
   await device.locator('[data-memory-id]').filter({ hasText: '夏のどこか' }).locator('a').click()
   await expect(device.getByText('ロック中のため、位置は変更できません。')).toBeVisible()
+  await device.goto('http://localhost:4173/#/songs')
+  await expect(device.getByRole('region', { name: 'フォルダ' }).getByRole('link', { name: /夏のフォルダ/ })).toContainText('1曲')
   await other.close()
 })
 

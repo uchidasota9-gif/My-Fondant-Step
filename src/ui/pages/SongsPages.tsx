@@ -1,34 +1,86 @@
-/** 曲の一覧と詳細（曲から思い出を作る導線を含む） */
+/** 曲の一覧・フォルダ・曲の詳細（曲から思い出を作る導線を含む） */
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { db } from '../../db/db'
-import { deleteMusic, linkMusic, saveMusic, setOwnerPhotos, unlinkMusic } from '../../db/repo'
-import { dateInterval, formatFuzzyDate, isSingleWinter } from '../../domain/fuzzyDate'
-import { isRoughReleaseDate, releaseDatePoint, releaseDay } from '../../domain/releaseDate'
+import { deleteFolder, linkMusic, renameFolder, restoreMusicLinks, unlinkMusic } from '../../db/repo'
+import { dateInterval, type FuzzyDate, formatFuzzyDate, isSingleWinter } from '../../domain/fuzzyDate'
+import { releaseDatePoint } from '../../domain/releaseDate'
 import { normalizeText } from '../../domain/search'
 import { zoneOfKey } from '../../domain/timelineRows'
-import type { Music } from '../../domain/types'
+import type { Folder, Music } from '../../domain/types'
 import { useFeedback } from '../components/Feedback'
 import { Icon } from '../components/Icon'
 import { Artwork, PhotoThumb } from '../components/Media'
 import { PageHeader } from '../components/PageHeader'
 import { MemoryPicker } from '../components/Pickers'
-import { PhotoEditor } from '../components/Photos'
 import { Sheet } from '../components/Sheet'
+import { SongEditSheet, SongMenuButton, useDeleteSong } from '../components/SongMenu'
 import { SongPicker } from '../components/SongPicker'
 import { useArtworkColor } from '../hooks/artworkColor'
 import { type Archive, coverPhotoOf, useArchive } from '../state/archive'
 import f from '../styles/forms.module.css'
 import d from './DetailPage.module.css'
+import fo from './Folders.module.css'
 import s from './ListPage.module.css'
 import sd from './SongDetail.module.css'
 
 type Sort = 'recent' | 'artist' | 'memories'
 
-function firstListened(archive: Archive, musicId: string) {
-  const dates = (archive.linksByMusic.get(musicId) ?? []).map((l) => l.listenedFrom).filter((x) => x !== null)
+/** その曲の思い出のうち、最も古い日付（期間なら始まり） */
+function firstMemoryDate(archive: Archive, musicId: string): FuzzyDate | null {
+  const dates = (archive.linksByMusic.get(musicId) ?? [])
+    .map((l) => archive.memoryById.get(l.memoryId)?.date)
+    .filter((x) => x !== undefined)
   if (!dates.length) return null
-  return dates.sort((a, b) => dateInterval(a)[0] - dateInterval(b)[0])[0]
+  const first = dates.sort((a, b) => dateInterval(a)[0] - dateInterval(b)[0])[0]
+  return { start: first.start }
+}
+
+const FOLDER_SOURCE: Record<Folder['source'], string> = {
+  youtube: 'YouTube のプレイリストから',
+  list: '貼り付けた一覧から',
+  manual: '',
+}
+
+/** フォルダの表紙（4曲以上なら先頭4曲のジャケットを 2×2 で、それより少なければ1曲目のジャケット） */
+function FolderCover({ folder, size }: { folder: Folder; size: number }) {
+  const archive = useArchive()
+  const songs = folder.musicIds.map((id) => archive?.musicById.get(id)).filter((m) => m !== undefined).slice(0, 4)
+  if (songs.length < 4) {
+    return (
+      <span className={`${fo.cover} ${fo.single}`} style={{ width: size, height: size }} aria-hidden="true">
+        {songs[0] ? <Artwork music={songs[0]} size={size} /> : <Icon name="folder" size={Math.round(size / 3)} />}
+      </span>
+    )
+  }
+  return (
+    <span className={fo.cover} style={{ width: size, height: size }} aria-hidden="true">
+      {songs.map((m, i) => (
+        <Artwork key={i} music={m} size={size / 2} />
+      ))}
+    </span>
+  )
+}
+
+/** 曲の一覧の1行（≡メニューつき） */
+function SongRow({ archive, music, folder }: { archive: Archive; music: Music; folder?: Folder }) {
+  const count = archive.linksByMusic.get(music.id)?.length ?? 0
+  const first = firstMemoryDate(archive, music.id)
+  return (
+    <li className={fo.rowItem}>
+      <Link to={`/songs/${music.id}`} className={s.row}>
+        <Artwork music={music} size={48} />
+        <span className={s.rowText}>
+          <span className={s.rowTitle}>{music.title}</span>
+          <span className={s.rowSub}>{music.artist || 'アーティスト不明'}</span>
+          <span className={s.rowMeta}>
+            思い出 {count}件{first && `　最初の思い出 ${formatFuzzyDate(first)}`}
+          </span>
+        </span>
+      </Link>
+      <SongMenuButton music={music} folder={folder} />
+    </li>
+  )
 }
 
 export function SongsPage() {
@@ -40,6 +92,7 @@ export function SongsPage() {
   if (!archive) return <p className={s.loading}>読み込んでいます…</p>
   const tokens = normalizeText(q).split(' ').filter(Boolean)
   const count = (m: Music) => archive.linksByMusic.get(m.id)?.length ?? 0
+  const folders = [...archive.snapshot.folders].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
   const list = archive.snapshot.music
     .filter((m) => tokens.every((t) => normalizeText(`${m.title} ${m.artist} ${m.album}`).includes(t)))
     .sort((a, b) =>
@@ -65,7 +118,24 @@ export function SongsPage() {
           </button>
         </div>
       </div>
-      <p className={s.lead}>曲を検索して登録し、その曲にまつわる思い出を記録できます。「まとめて登録」では、プレイリストの曲を一度に登録できます。</p>
+      <p className={s.lead}>曲を検索して登録し、その曲にまつわる思い出を記録できます。「まとめて登録」では、プレイリストの曲を一度に登録でき、フォルダにまとまります。</p>
+      {folders.length > 0 && (
+        <section className={fo.section} aria-label="フォルダ">
+          <h2 className={fo.heading}>フォルダ</h2>
+          <ul className={fo.strip}>
+            {folders.map((folder) => (
+              <li key={folder.id}>
+                <Link to={`/songs/folders/${folder.id}`} className={fo.card}>
+                  <FolderCover folder={folder} size={112} />
+                  <span className={fo.cardName}>{folder.name}</span>
+                  <span className={fo.cardMeta}>{folder.musicIds.length}曲</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {archive.snapshot.music.length > 0 && <h2 className={fo.heading}>すべての曲（{archive.snapshot.music.length}）</h2>}
       {archive.snapshot.music.length > 0 && (
         <div className={s.controls}>
           <input className={f.input} type="search" placeholder="曲名・アーティストで絞り込む" aria-label="曲を絞り込む" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -88,23 +158,9 @@ export function SongsPage() {
         <p className={s.empty}>まだ曲が登録されていません。「曲を登録」から検索するか、手入力で追加できます。</p>
       ) : (
         <ul className={s.list}>
-          {list.map((m) => {
-            const first = firstListened(archive, m.id)
-            return (
-              <li key={m.id}>
-                <Link to={`/songs/${m.id}`} className={s.row}>
-                  <Artwork music={m} size={48} />
-                  <span className={s.rowText}>
-                    <span className={s.rowTitle}>{m.title}</span>
-                    <span className={s.rowSub}>{m.artist || 'アーティスト不明'}</span>
-                    <span className={s.rowMeta}>
-                      思い出 {count(m)}件{first && `　初めて聴いた時期 ${formatFuzzyDate(first)}`}
-                    </span>
-                  </span>
-                </Link>
-              </li>
-            )
-          })}
+          {list.map((m) => (
+            <SongRow key={m.id} archive={archive} music={m} />
+          ))}
         </ul>
       )}
       <SongPicker
@@ -124,7 +180,8 @@ export function SongDetailPage() {
   const { id = '' } = useParams()
   const archive = useArchive()
   const navigate = useNavigate()
-  const { toast, confirm } = useFeedback()
+  const { toast } = useFeedback()
+  const deleteSong = useDeleteSong()
   const [picker, setPicker] = useState(false)
   const [editing, setEditing] = useState(false)
   const [manage, setManage] = useState(false)
@@ -142,32 +199,12 @@ export function SongDetailPage() {
   const links = archive.linksByMusic.get(id) ?? []
   const linkByMemory = new Map(links.map((l) => [l.memoryId, l]))
   const memories = archive.layout.order.filter((mid) => linkByMemory.has(mid)).map((mid) => archive.memoryById.get(mid)!)
-  const first = firstListened(archive, id)
+  const first = firstMemoryDate(archive, id)
   const released = releaseDatePoint(music.releaseDate)
   const year = released ? released.y : null
 
   const remove = async () => {
-    // この曲だけが関連付けられている思い出は「曲未設定」になる
-    const onlySong = links.filter((l) => (archive.songsByMemory.get(l.memoryId)?.length ?? 0) <= 1).length
-    const ok = await confirm({
-      title: `「${music.title}」を削除しますか？`,
-      message: (
-        <>
-          <p>この曲と思い出{links.length}件との関連付けも解除されます。思い出そのものは削除されません。</p>
-          {onlySong > 0 && (
-            <p>
-              このうち{onlySong}件は、ほかに曲がないため「曲未設定」になります。編集するときに別の曲を選んでください。
-            </p>
-          )}
-        </>
-      ),
-      confirmLabel: '削除する',
-      danger: true,
-    })
-    if (!ok) return
-    await deleteMusic(db, id)
-    toast({ message: '曲を削除しました' })
-    navigate('/songs', { replace: true })
+    if (await deleteSong(music)) navigate('/songs', { replace: true })
   }
 
   // 思い出を年（冬の帯）ごとにまとめた、この曲のミニ年表
@@ -202,7 +239,7 @@ export function SongDetailPage() {
     await unlinkMusic(db, link.id)
     toast({
       message: '関連付けを解除しました（思い出は残っています）',
-      action: { label: '元に戻す', onClick: () => linkMusic(db, memoryId, id, link.listenedFrom) },
+      action: { label: '元に戻す', onClick: () => restoreMusicLinks(db, [link]) },
     })
   }
 
@@ -215,9 +252,12 @@ export function SongDetailPage() {
       <PageHeader
         fallback="/songs"
         actions={
-          <button type="button" className={`${f.button} ${f.small}`} onClick={() => setEditing(true)}>
-            編集
-          </button>
+          <>
+            <button type="button" className={`${f.button} ${f.small}`} onClick={() => setEditing(true)}>
+              編集
+            </button>
+            <SongMenuButton music={music} onDeleted={() => navigate('/songs', { replace: true })} />
+          </>
         }
       />
       <header className={sd.hero}>
@@ -241,8 +281,8 @@ export function SongDetailPage() {
       <div className={sd.body}>
         <dl className={sd.facts}>
           <div>
-            <dt>初めて聴いた時期</dt>
-            <dd>{first ? formatFuzzyDate(first) : <span className={sd.muted}>未記録</span>}</dd>
+            <dt>最初の思い出</dt>
+            <dd>{first ? formatFuzzyDate(first) : <span className={sd.muted}>まだありません</span>}</dd>
           </div>
           <div>
             <dt>この曲の思い出</dt>
@@ -281,7 +321,6 @@ export function SongDetailPage() {
                   )}
                   <ul className={sd.items}>
                     {section.items.map((m) => {
-                      const link = linkByMemory.get(m.id)!
                       const cover = coverPhotoOf(archive, m)
                       const zoneYear = section.numeral ? Number(section.label) : undefined
                       return (
@@ -294,11 +333,6 @@ export function SongDetailPage() {
                                   : formatFuzzyDate(m.date, zoneYear)}
                               </span>
                               <span className={sd.itemTitle}>{m.title}</span>
-                              <span className={sd.itemListen}>
-                                {link.listenedFrom
-                                  ? `聴き始めた日　${formatFuzzyDate(link.listenedFrom)}`
-                                  : '聴き始めた日　未記録'}
-                              </span>
                             </span>
                             {cover && <PhotoThumb photo={cover} size={60} className={sd.itemPhoto} />}
                           </Link>
@@ -340,74 +374,116 @@ export function SongDetailPage() {
   )
 }
 
-function SongEditSheet({ music, onClose }: { music: Music; onClose: () => void }) {
+/** フォルダの中身（プレイリストの順） */
+export function FolderPage() {
+  const { id = '' } = useParams()
   const archive = useArchive()
-  const { toast } = useFeedback()
-  const [title, setTitle] = useState(music.title)
-  const [artist, setArtist] = useState(music.artist)
-  const [album, setAlbum] = useState(music.album)
-  const initialRelease = releaseDay(music.releaseDate)
-  const original = initialRelease
-    ? `${initialRelease.y}-${String(initialRelease.m).padStart(2, '0')}-${String(initialRelease.d).padStart(2, '0')}`
-    : ''
-  const [release, setRelease] = useState(original)
-  const own = (archive?.photosByOwner.get(music.id) ?? []).filter((p) => p.ownerType === 'music').map((p) => p.id)
-  const save = async () => {
-    if (!title.trim()) return
-    // 変更がなければ iTunes の元の値を保つ。変更・入力したら「YYYY-MM-DD」で保存する
-    const releaseDate = release === original ? music.releaseDate : release || null
-    await saveMusic(db, { ...music, title, artist, album, releaseDate }, music.id)
-    toast({ message: '曲の情報を保存しました' })
-    onClose()
+  const navigate = useNavigate()
+  const { toast, confirm } = useFeedback()
+  const [menu, setMenu] = useState<'menu' | 'rename' | null>(null)
+  const [name, setName] = useState('')
+  if (!archive) return <p className={s.loading}>読み込んでいます…</p>
+  const folder = archive.snapshot.folders.find((x) => x.id === id)
+  if (!folder) {
+    return (
+      <div>
+        <PageHeader fallback="/songs" />
+        <p className={s.loading}>このフォルダは見つかりません（削除された可能性があります）。</p>
+      </div>
+    )
+  }
+  const songs = folder.musicIds.map((mid) => archive.musicById.get(mid)).filter((m) => m !== undefined)
+  const remove = async () => {
+    setMenu(null)
+    const ok = await confirm({
+      title: `フォルダ「${folder.name}」を削除しますか？`,
+      message: <p>フォルダだけを削除します。中の曲（{songs.length}曲）はアプリに残ります。</p>,
+      confirmLabel: '削除する',
+      danger: true,
+    })
+    if (!ok) return
+    await deleteFolder(db, folder.id)
+    toast({ message: 'フォルダを削除しました（曲は残っています）' })
+    navigate('/songs', { replace: true })
   }
   return (
-    <Sheet
-      open
-      onClose={onClose}
-      title="曲の情報"
-      footer={
-        <button type="button" className={f.primary} onClick={save} disabled={!title.trim()}>
-          保存する
-        </button>
-      }
-    >
-      <label className={f.field}>
-        <span className={f.label}>
-          曲名 <span className={f.required}>必須</span>
-        </span>
-        <input className={f.input} value={title} onChange={(e) => setTitle(e.target.value)} />
-      </label>
-      <label className={f.field}>
-        <span className={f.label}>アーティスト</span>
-        <input className={f.input} value={artist} onChange={(e) => setArtist(e.target.value)} />
-      </label>
-      <label className={f.field}>
-        <span className={f.label}>アルバム</span>
-        <input className={f.input} value={album} onChange={(e) => setAlbum(e.target.value)} />
-      </label>
-      <label className={f.field}>
-        <span className={f.label}>リリース日</span>
-        <input className={f.input} type="date" value={release} onChange={(e) => setRelease(e.target.value)} />
-        <span className={f.hint}>
-          思い出の日付や聴き始めた日を入力するとき、「リリース日で入れる」で使えます。
-          {release === original && isRoughReleaseDate(music.releaseDate) &&
-            ' Apple の情報の「1月1日」は年しかわからない仮の日付のことがあるため、日付の入力には年として入れます。正確な日付がわかれば直してください。'}
-        </span>
-      </label>
-      <div className={f.field}>
-        <span className={f.label}>自分で設定するジャケット画像</span>
-        <p className={f.hint}>設定すると Apple の画像の代わりに表示され、端末とバックアップに保存されます。</p>
-        <PhotoEditor
-          photoIds={own}
-          coverPhotoId={null}
-          allowCover={false}
-          max={1}
-          ownerType="music"
-          ownerId={music.id}
-          onChange={(ids) => setOwnerPhotos(db, 'music', music.id, ids)}
-          onAdd={(ids) => setOwnerPhotos(db, 'music', music.id, ids.slice(-1))}
-        />
+    <div>
+      <PageHeader
+        fallback="/songs"
+        actions={
+          <button
+            type="button"
+            className={fo.menuButton}
+            aria-label="フォルダのメニュー"
+            aria-haspopup="dialog"
+            onClick={() => setMenu('menu')}
+          >
+            <Icon name="menu" size={20} />
+          </button>
+        }
+      />
+      <div className={s.page}>
+        <header className={fo.header}>
+          <FolderCover folder={folder} size={88} />
+          <div className={fo.headerText}>
+            <h1 className={s.title}>{folder.name}</h1>
+            <p className={s.lead}>
+              {songs.length}曲{FOLDER_SOURCE[folder.source] && `・${FOLDER_SOURCE[folder.source]}`}
+            </p>
+          </div>
+        </header>
+        {songs.length === 0 ? (
+          <p className={s.empty}>このフォルダには曲がありません。曲の「≡」→「フォルダに追加」から入れられます。</p>
+        ) : (
+          <ul className={s.list}>
+            {songs.map((m) => (
+              <SongRow key={m.id} archive={archive} music={m} folder={folder} />
+            ))}
+          </ul>
+        )}
       </div>
-    </Sheet>
+      {menu === 'menu' && (
+        <Sheet open onClose={() => setMenu(null)} title={folder.name}>
+          <div className={fo.actions}>
+            <button
+              type="button"
+              className={fo.action}
+              onClick={() => {
+                setName(folder.name)
+                setMenu('rename')
+              }}
+            >
+              名前を変更
+            </button>
+            <button type="button" className={`${fo.action} ${fo.danger}`} onClick={remove}>
+              フォルダを削除（曲は残ります）
+            </button>
+          </div>
+        </Sheet>
+      )}
+      {menu === 'rename' && (
+        <Sheet
+          open
+          onClose={() => setMenu(null)}
+          title="フォルダの名前"
+          footer={
+            <button
+              type="button"
+              className={f.primary}
+              disabled={!name.trim()}
+              onClick={async () => {
+                await renameFolder(db, folder.id, name)
+                setMenu(null)
+                toast({ message: '名前を変更しました' })
+              }}
+            >
+              保存する
+            </button>
+          }
+        >
+          <input className={f.input} aria-label="フォルダの名前" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
+        </Sheet>
+      )}
+    </div>
   )
 }

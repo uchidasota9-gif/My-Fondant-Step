@@ -64,8 +64,8 @@ export async function seedArchive(db: ArchiveDB) {
     db,
     memoryInput({
       songs: [
-        { musicId: songA, listenedFrom: { start: { p: 'day', y: 2024, m: 4, d: 10 } } },
-        { musicId: songB, listenedFrom: { start: { p: 'month', y: 2024, m: 4 } } },
+        { musicId: songA },
+        { musicId: songB },
       ],
       groupIds: [groupId],
       photoIds: [p1.id, p2.id],
@@ -78,7 +78,7 @@ export async function seedArchive(db: ArchiveDB) {
     memoryInput({
       title: '夏の終わり',
       date: { start: { p: 'season', y: 2024, s: 'summer', approx: true } },
-      songs: [{ musicId: songA, listenedFrom: null }],
+      songs: [{ musicId: songA }],
       groupIds: [groupId],
     }),
   )

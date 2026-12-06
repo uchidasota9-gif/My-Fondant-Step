@@ -53,8 +53,18 @@ test('本番ビルド（CSP 有効）で各画面を開いてもエラーが出�
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
   page.on('pageerror', (e) => errors.push(e.message))
   await mockItunes(page)
-  const id = await createMemory(page, { title: '確認用', date: { p: 'year', y: 2021 } })
-  for (const hash of ['./', `#/memory/${id}`, `#/memory/${id}/edit`, '#/songs', '#/songs/import', '#/groups', '#/groups/new', '#/search', '#/settings', '#/nowhere']) {
+  const id = await createMemory(page, { title: '確認用', date: { p: 'year', y: 2021 }, song: '確認の歌' })
+  // フォルダを1つ作っておく
+  await page.goto('#/songs')
+  await page.getByRole('button', { name: '「確認の歌」のメニュー' }).click()
+  await page.getByRole('dialog', { name: '確認の歌' }).getByRole('button', { name: /フォルダに追加/ }).click()
+  await page.getByLabel('新しいフォルダの名前').fill('確認用フォルダ')
+  await page.getByRole('button', { name: '作って追加' }).click()
+  await page.getByRole('dialog', { name: 'フォルダに追加' }).getByRole('button', { name: '閉じる' }).click()
+  const folderHref = await page.getByRole('region', { name: 'フォルダ' }).getByRole('link').first().getAttribute('href')
+  const songHref = await page.getByRole('link', { name: /確認の歌/ }).getAttribute('href')
+  const screens = ['./', `#/memory/${id}`, `#/memory/${id}/edit`, '#/songs', songHref!, folderHref!, '#/songs/folders/nope', '#/songs/import']
+  for (const hash of [...screens, '#/groups', '#/groups/new', '#/search', '#/settings', '#/nowhere']) {
     await page.goto(hash)
     await page.waitForTimeout(300)
   }

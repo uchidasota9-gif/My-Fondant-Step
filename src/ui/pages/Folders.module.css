@@ -1,0 +1,144 @@
+/* 曲タブのフォルダ（まとめて登録したプレイリスト） */
+
+.section {
+  margin: 4px 0 20px;
+}
+
+.heading {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--graphite);
+  margin: 0 0 10px;
+}
+
+.strip {
+  list-style: none;
+  margin: 0 calc(var(--page-x) * -1);
+  padding: 2px var(--page-x) 6px;
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.strip::-webkit-scrollbar {
+  display: none;
+}
+
+.strip li {
+  flex: none;
+  scroll-snap-align: start;
+}
+
+.card {
+  display: grid;
+  gap: 4px;
+  width: 112px;
+  text-decoration: none;
+}
+
+.cardName {
+  font-family: var(--font-serif);
+  font-size: 14px;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.cardMeta {
+  font-size: 11.5px;
+  color: var(--pencil);
+}
+
+/* 先頭4曲のジャケットを 2×2 で並べた表紙 */
+.cover {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-radius: var(--radius-m);
+  overflow: hidden;
+  background: var(--fog);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06);
+}
+
+.cover > * {
+  border-radius: 0;
+}
+
+.single {
+  display: grid;
+  grid-template-columns: 1fr;
+  place-items: center;
+  color: var(--pencil);
+}
+
+.rowItem {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rowItem > a {
+  flex: 1;
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+
+.headerText {
+  min-width: 0;
+}
+
+.headerText h1 {
+  overflow-wrap: anywhere;
+}
+
+.menuButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--graphite);
+}
+
+.menuButton:active {
+  background: var(--fog);
+}
+
+.actions {
+  display: grid;
+  border-top: 1px solid var(--hairline);
+}
+
+.action {
+  text-align: left;
+  padding: 14px 4px;
+  min-height: 56px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.action:active {
+  background: var(--fog);
+}
+
+.danger {
+  color: var(--danger);
+}

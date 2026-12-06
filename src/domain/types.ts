@@ -59,9 +59,22 @@ export interface MemoryMusic {
   musicId: Id
   /** 思い出の中での曲の並び順（先頭が代表曲） */
   order: number
-  /** この曲を聴き始めた日（思い出ごとに別々に持つ） */
-  listenedFrom: FuzzyDate | null
+  // 「聴き始めた日」（listenedFrom）は 2026-12-06 に廃止。入力済みの日付は思い出の文章へ移した
   createdAt: string
+}
+
+/** 曲のフォルダ（プレイリストのように曲をまとめる。一斉登録で作られ、手動でも作れる） */
+export interface Folder {
+  id: Id
+  name: string
+  /** 作られ方：YouTube のプレイリスト／貼り付けた一覧／手動 */
+  source: 'youtube' | 'list' | 'manual'
+  /** YouTube のプレイリスト ID（同じプレイリストを読み込んだら同じフォルダに追加する） */
+  sourceId: string | null
+  /** 曲の並び（プレイリストの順）。1曲は複数のフォルダに入れられる */
+  musicIds: Id[]
+  createdAt: string
+  updatedAt: string
 }
 
 export type FrameMode = 'prefer' | 'auto' | 'label'
@@ -142,4 +155,5 @@ export interface ArchiveSnapshot {
   memoryGroups: MemoryGroup[]
   relations: OrderRelation[]
   photos: Photo[]
+  folders: Folder[]
 }

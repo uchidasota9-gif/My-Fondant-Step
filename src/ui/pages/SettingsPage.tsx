@@ -298,6 +298,7 @@ function RestoreSection() {
             作成日時：{formatDateTime(parsed.createdAt)}（アプリ {parsed.appVersion}）
             <br />
             思い出 {c.memories.length}件・曲 {c.music.length}曲・グループ {c.groups.length}件・写真 {c.photos.length}枚・前後関係 {c.relations.length}件
+            {(c.folders?.length ?? 0) > 0 && `・フォルダ ${c.folders!.length}件`}
           </p>
           {parsed.warnings.length > 0 && (
             <ul className={s.warnings}>
@@ -339,6 +340,7 @@ function RestoreSection() {
               ) : (
                 <p>
                   追加：思い出 {plan.stats.added.memories}件・曲 {plan.stats.added.music}曲・グループ {plan.stats.added.groups}件・写真 {plan.stats.added.photos}枚・関連付け {plan.stats.added.links}件
+                  {plan.stats.added.folders > 0 && `・フォルダ ${plan.stats.added.folders}件`}
                   <br />
                   同じ内容でスキップ：{plan.stats.identical}件
                   {plan.stats.mergedMusic > 0 && <>　／　同じ曲として統合：{plan.stats.mergedMusic}曲</>}

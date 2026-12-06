@@ -10,9 +10,9 @@
 import { unzipSync } from 'fflate'
 import type { ArchiveDB } from '../db/db'
 import { computeLayout } from '../domain/layout'
-import { withoutSituation } from '../domain/migrations'
+import { withoutListenedFrom, withoutSituation } from '../domain/migrations'
 import { normalizeText } from '../domain/search'
-import type { Memory, MemoryGroup, MemoryMusic, Music, OrderRelation, PeriodGroup, Photo, SettingRow } from '../domain/types'
+import type { Folder, Memory, MemoryGroup, MemoryMusic, Music, OrderRelation, PeriodGroup, Photo, SettingRow } from '../domain/types'
 import {
   BACKUP_FORMAT,
   BACKUP_FORMAT_VERSION,
@@ -157,20 +157,29 @@ function cleanBackupData(
   warnings: string[],
 ): { data: BackupData; photoFiles: Map<string, { full: Uint8Array; thumb: Uint8Array }> } {
   // 古いバックアップの「当時の状況」は文章の末尾に移す
-  const memories = dedupeById(raw.memories, '思い出', warnings).map(withoutSituation)
   const music = dedupeById(raw.music, '曲', warnings)
   const groups = dedupeById(raw.groups, 'グループ', warnings)
-  const memoryIds = new Set(memories.map((m) => m.id))
+  const memoryIds = new Set(raw.memories.map((m) => m.id))
   const musicIds = new Set(music.map((m) => m.id))
   const groupIds = new Set(groups.map((g) => g.id))
 
   const dropCount = (label: string, before: number, after: number) => {
     if (after < before) warnings.push(`参照先のない${label}を${before - after}件取り込みません`)
   }
-  const memoryMusic = dedupeById(raw.memoryMusic, '曲の関連', warnings).filter(
+  const oldLinks = dedupeById(raw.memoryMusic, '曲の関連', warnings).filter(
     (l) => memoryIds.has(l.memoryId) && musicIds.has(l.musicId),
   )
-  dropCount('曲の関連', raw.memoryMusic.length, memoryMusic.length)
+  dropCount('曲の関連', raw.memoryMusic.length, oldLinks.length)
+  // 古いバックアップの「聴き始めた日」は、その思い出の文章の末尾に移す
+  const titles = new Map(music.map((m) => [m.id, m.title]))
+  const migrated = withoutListenedFrom(dedupeById(raw.memories, '思い出', warnings).map(withoutSituation), oldLinks, (id) => titles.get(id))
+  const memories = migrated.memories
+  const memoryMusic = migrated.links
+  // フォルダ：存在しない曲は外す（0.5.0 より前のバックアップにはフォルダがない）
+  const folders = dedupeById(raw.folders ?? [], 'フォルダ', warnings).map((f) => ({
+    ...f,
+    musicIds: [...new Set(f.musicIds)].filter((id) => musicIds.has(id)),
+  }))
   const memoryGroups = dedupeById(raw.memoryGroups, 'グループの関連', warnings).filter(
     (l) => memoryIds.has(l.memoryId) && groupIds.has(l.groupId),
   )
@@ -214,6 +223,7 @@ function cleanBackupData(
     memoryGroups,
     relations,
     photos,
+    folders,
     settings: raw.settings,
   }
   if (fixedCovers) warnings.push(`代表写真の指定${fixedCovers}件を解除しました（写真が見つからないため）`)
@@ -234,12 +244,13 @@ export interface LocalState {
   memoryGroups: MemoryGroup[]
   relations: OrderRelation[]
   photos: Photo[]
+  folders: Folder[]
   settings: SettingRow[]
   photoDataIds: string[]
 }
 
 export interface ImportStats {
-  added: { memories: number; music: number; groups: number; photos: number; links: number; relations: number }
+  added: { memories: number; music: number; groups: number; photos: number; links: number; relations: number; folders: number }
   identical: number
   conflictsUsedBackup: number
   conflictsKeptLocal: number
@@ -274,7 +285,7 @@ export function stableStringify(value: unknown): string {
 
 function emptyStats(): ImportStats {
   return {
-    added: { memories: 0, music: 0, groups: 0, photos: 0, links: 0, relations: 0 },
+    added: { memories: 0, music: 0, groups: 0, photos: 0, links: 0, relations: 0, folders: 0 },
     identical: 0,
     conflictsUsedBackup: 0,
     conflictsKeptLocal: 0,
@@ -299,6 +310,7 @@ export function planImport(local: LocalState, backup: ParsedBackup, mode: Import
       photos: b.photos.length,
       links: b.memoryMusic.length + b.memoryGroups.length,
       relations: b.relations.length,
+      folders: b.folders?.length ?? 0,
     }
     return {
       mode,
@@ -310,6 +322,7 @@ export function planImport(local: LocalState, backup: ParsedBackup, mode: Import
         memoryGroups: b.memoryGroups,
         relations: b.relations,
         photos: b.photos,
+        folders: b.folders ?? [],
         settings: [...keepSettings, ...restored],
       },
       photoIdsToWrite: b.photos.map((p) => p.id).filter((id) => !localPhotoData.has(id)),
@@ -382,13 +395,7 @@ export function planImport(local: LocalState, backup: ParsedBackup, mode: Import
   for (const l of b.memoryMusic) {
     const musicId = musicIdMap.get(l.musicId) ?? l.musicId
     const key = `${l.memoryId}|${musicId}`
-    const existing = songLinks.get(key)
-    if (existing) {
-      if (policy === 'backup' && stableStringify(existing.listenedFrom) !== stableStringify(l.listenedFrom)) {
-        songLinks.set(key, { ...existing, listenedFrom: l.listenedFrom })
-      }
-      continue
-    }
+    if (songLinks.has(key)) continue
     const isNewMemory = !local.memories.some((m) => m.id === l.memoryId)
     const order = isNewMemory ? l.order : (songOrder.get(l.memoryId) ?? -1) + 1
     songOrder.set(l.memoryId, Math.max(songOrder.get(l.memoryId) ?? -1, order))
@@ -402,6 +409,29 @@ export function planImport(local: LocalState, backup: ParsedBackup, mode: Import
     if (groupLinks.has(key)) continue
     groupLinks.set(key, l)
     stats.added.links++
+  }
+
+  // フォルダ：同じIDは通常の統合。同じ YouTube のプレイリストから作られたフォルダは1つにまとめる。
+  // 曲の参照先は付け替え、重複は1つにする
+  const unique = (ids: string[]) => [...new Set(ids)]
+  const folders = new Map(local.folders.map((f) => [f.id, f]))
+  const bySource = new Map(local.folders.filter((f) => f.sourceId).map((f) => [`${f.source}|${f.sourceId}`, f.id]))
+  for (const f of b.folders ?? []) {
+    const row = { ...f, musicIds: unique(f.musicIds.map((id) => musicIdMap.get(id) ?? id)) }
+    const same = folders.get(f.id)
+    if (same) {
+      folders.set(f.id, resolve(same, row))
+      continue
+    }
+    const twinId = f.sourceId ? bySource.get(`${f.source}|${f.sourceId}`) : undefined
+    const twin = twinId ? folders.get(twinId) : undefined
+    if (twin) {
+      folders.set(twin.id, { ...twin, musicIds: unique([...twin.musicIds, ...row.musicIds]) })
+      continue
+    }
+    folders.set(f.id, row)
+    if (f.sourceId) bySource.set(`${f.source}|${f.sourceId}`, f.id)
+    stats.added.folders++
   }
 
   // 写真
@@ -454,6 +484,7 @@ export function planImport(local: LocalState, backup: ParsedBackup, mode: Import
       memoryGroups: [...groupLinks.values()],
       relations: [...relations.values()],
       photos: [...photos.values()],
+      folders: [...folders.values()],
       settings: local.settings,
     },
     photoIdsToWrite,
@@ -467,7 +498,7 @@ export function planImport(local: LocalState, backup: ParsedBackup, mode: Import
 
 export async function readLocalState(db: ArchiveDB): Promise<LocalState> {
   return db.transaction('r', [...db.dataTables, db.settings, db.photoData], async () => {
-    const [memories, music, groups, memoryMusic, memoryGroups, relations, photos, settings, photoDataIds] = await Promise.all([
+    const [memories, music, groups, memoryMusic, memoryGroups, relations, photos, folders, settings, photoDataIds] = await Promise.all([
       db.memories.toArray(),
       db.music.toArray(),
       db.groups.toArray(),
@@ -475,10 +506,11 @@ export async function readLocalState(db: ArchiveDB): Promise<LocalState> {
       db.memoryGroups.toArray(),
       db.relations.toArray(),
       db.photos.toArray(),
+      db.folders.toArray(),
       db.settings.toArray(),
       db.photoData.toCollection().primaryKeys(),
     ])
-    return { memories, music, groups, memoryMusic, memoryGroups, relations, photos, settings, photoDataIds }
+    return { memories, music, groups, memoryMusic, memoryGroups, relations, photos, folders, settings, photoDataIds }
   })
 }
 
@@ -519,6 +551,7 @@ export async function applyImport(
     await db.memoryGroups.bulkPut(n.memoryGroups)
     await db.relations.bulkPut(n.relations)
     await db.photos.bulkPut(n.photos)
+    await db.folders.bulkPut(n.folders)
     await db.settings.bulkPut(n.settings)
     await db.photoData.bulkDelete(plan.photoIdsToDelete)
     await db.settings.put({ key: 'lastChangeAt', value: new Date().toISOString() })

@@ -16,6 +16,9 @@ const paths = {
   star: 'M12 4l2.4 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6Z',
   photo: 'M4 7h3l2-2h6l2 2h3v12H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z',
   external: 'M14 5h5v5M19 5l-8 8M17 14v5H5V7h5',
+  menu: 'M4 7h16M4 12h16M4 17h16',
+  folder: 'M3.5 6.5h6l2 2h9v10h-17z',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
 } as const
 
 export type IconName = keyof typeof paths

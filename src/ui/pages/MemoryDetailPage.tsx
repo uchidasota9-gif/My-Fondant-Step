@@ -2,7 +2,7 @@
 import { type CSSProperties, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { db } from '../../db/db'
-import { addGroupMembers, deleteMemory, linkMusic, removeGroupMember, unlinkMusic } from '../../db/repo'
+import { addGroupMembers, deleteMemory, linkMusic, removeGroupMember, restoreMusicLinks, unlinkMusic } from '../../db/repo'
 import { formatFuzzyDate } from '../../domain/fuzzyDate'
 import { formatGrade } from '../../domain/grade'
 import { useFeedback } from '../components/Feedback'
@@ -132,9 +132,6 @@ export function MemoryDetailPage() {
                       <span className={s.songText}>
                         <span className={s.songTitle}>{music.title}</span>
                         <span className={s.songArtist}>{music.artist || 'アーティスト不明'}</span>
-                        <span className={s.listen}>
-                          {link.listenedFrom ? `聴き始めた日：${formatFuzzyDate(link.listenedFrom)}` : '聴き始めた日：未記録'}
-                        </span>
                       </span>
                     </Link>
                     <button
@@ -151,7 +148,7 @@ export function MemoryDetailPage() {
                         await unlinkMusic(db, link.id)
                         toast({
                           message: `「${music.title}」との関連付けを解除しました（曲は残っています）`,
-                          action: { label: '元に戻す', onClick: () => linkMusic(db, id, music.id, link.listenedFrom) },
+                          action: { label: '元に戻す', onClick: () => restoreMusicLinks(db, [link]) },
                         })
                       }}
                     >

@@ -77,26 +77,6 @@
   border-radius: 50%;
 }
 
-.listenToggle {
-  justify-self: start;
-  border: none;
-  background: none;
-  padding: 4px 0 4px 52px;
-  font-size: 13px;
-  color: var(--accent);
-  min-height: 32px;
-  text-align: left;
-}
-
-.listen {
-  margin-left: 52px;
-  padding: 10px 12px;
-  border-radius: var(--radius-m);
-  background: var(--fog);
-  display: grid;
-  gap: 8px;
-}
-
 .footer {
   position: sticky;
   bottom: 0;

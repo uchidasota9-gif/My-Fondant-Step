@@ -11,7 +11,7 @@ import { discardDraft, getDraft, type MemoryInput, saveGroup, saveMemory } from 
 import { formatFuzzyDate, type FuzzyDate, validateFuzzyDate } from '../../domain/fuzzyDate'
 import type { Grade } from '../../domain/grade'
 import { relationsBrokenByDateChange } from '../../domain/layout'
-import { mergeSituationIntoBody } from '../../domain/migrations'
+import { appendNotes, listenedFromNotes, mergeSituationIntoBody } from '../../domain/migrations'
 import { releaseDatePoint } from '../../domain/releaseDate'
 import { normalizeText } from '../../domain/search'
 import type { Memory } from '../../domain/types'
@@ -37,7 +37,7 @@ interface FormState {
   age: string
   affiliations: string[]
   place: string
-  songs: { musicId: string; listenedFrom: FuzzyDate | null }[]
+  songs: { musicId: string }[]
   groupIds: string[]
   photoIds: string[]
   coverPhotoId: string | null
@@ -52,7 +52,7 @@ function fromMemory(archive: Archive, m: Memory): FormState {
     age: m.age,
     affiliations: m.affiliations,
     place: m.place,
-    songs: (archive.songsByMemory.get(m.id) ?? []).map((l) => ({ musicId: l.musicId, listenedFrom: l.listenedFrom })),
+    songs: (archive.songsByMemory.get(m.id) ?? []).map((l) => ({ musicId: l.musicId })),
     groupIds: (archive.groupLinksByMemory.get(m.id) ?? []).map((l) => l.groupId),
     photoIds: (archive.photosByOwner.get(m.id) ?? []).filter((p) => p.ownerType === 'memory').map((p) => p.id),
     coverPhotoId: m.coverPhotoId,
@@ -68,7 +68,7 @@ function emptyForm(musicId: string | null): FormState {
     age: '',
     affiliations: [],
     place: '',
-    songs: musicId ? [{ musicId, listenedFrom: null }] : [],
+    songs: musicId ? [{ musicId }] : [],
     groupIds: [],
     photoIds: [],
     coverPhotoId: null,
@@ -90,7 +90,6 @@ export function MemoryEditPage() {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [songPicker, setSongPicker] = useState(false)
-  const [openListen, setOpenListen] = useState<string | null>(null)
   const [newGroup, setNewGroup] = useState('')
   const initialized = useRef(false)
   const memory = id ? archive?.memoryById.get(id) : undefined
@@ -157,19 +156,27 @@ export function MemoryEditPage() {
               className={f.primary}
               onClick={() => {
                 const photoIds = new Set(archive.snapshot.photos.map((p) => p.id))
-                const { situation, ...draft } = savedDraft.payload as FormState & { situation?: unknown }
-                // 下書きの後で削除された曲・グループ・写真は外す。廃止した「当時の状況」は文章へ移す
+                const { situation, ...draft } = savedDraft.payload as Omit<FormState, 'songs'> & {
+                  situation?: unknown
+                  songs: { musicId: string; listenedFrom?: unknown }[]
+                }
+                // 下書きの後で削除された曲・グループ・写真は外す。
+                // 廃止した「当時の状況」「聴き始めた日」は文章へ移す
+                const listened = listenedFromNotes(
+                  draft.songs.map((x, order) => ({ ...x, memoryId: '', order })),
+                  (musicId) => archive.musicById.get(musicId)?.title,
+                ).get('') ?? []
                 const payload: FormState = {
                   ...draft,
-                  body: mergeSituationIntoBody(draft.body ?? '', situation),
-                  songs: draft.songs.filter((x) => archive.musicById.has(x.musicId)),
+                  body: appendNotes(mergeSituationIntoBody(draft.body ?? '', situation), listened),
+                  songs: draft.songs.filter((x) => archive.musicById.has(x.musicId)).map((x) => ({ musicId: x.musicId })),
                   groupIds: draft.groupIds.filter((g) => archive.groupById.has(g)),
                   photoIds: draft.photoIds.filter((p) => photoIds.has(p)),
                 }
                 const needsSong = presetMusic && !payload.songs.some((x) => x.musicId === presetMusic)
                 setForm(
                   needsSong
-                    ? { ...payload, songs: [...payload.songs, { musicId: presetMusic, listenedFrom: null }] }
+                    ? { ...payload, songs: [...payload.songs, { musicId: presetMusic }] }
                     : payload,
                 )
                 setDirty(true)
@@ -205,8 +212,6 @@ export function MemoryEditPage() {
     const point = releaseDatePoint(music?.releaseDate)
     return music && point ? [{ musicId: music.id, title: music.title, point }] : []
   })
-  const updateSong = (musicId: string, patch: Partial<FormState['songs'][number]>) =>
-    update({ songs: form.songs.map((x) => (x.musicId === musicId ? { ...x, ...patch } : x)) })
   const moveSong = (index: number, delta: number) => {
     const next = [...form.songs]
     const [item] = next.splice(index, 1)
@@ -220,10 +225,6 @@ export function MemoryEditPage() {
     const dateError = validateFuzzyDate(form.date)
     if (dateError) e.date = dateError
     if (!form.songs.some((x) => archive.musicById.has(x.musicId))) e.songs = '曲を1曲以上追加してください'
-    for (const song of form.songs) {
-      const err = song.listenedFrom && validateFuzzyDate(song.listenedFrom)
-      if (err) e[`listen-${song.musicId}`] = `聴き始めた日：${err}`
-    }
     return e
   }
 
@@ -374,9 +375,8 @@ export function MemoryEditPage() {
             <ul className={s.songs}>
               {form.songs.map((song, i) => {
                 const music = archive.musicById.get(song.musicId)
-                const listenError = errors[`listen-${song.musicId}`]
                 return (
-                  <li key={song.musicId} className={s.song} data-error={listenError ? '' : undefined}>
+                  <li key={song.musicId} className={s.song}>
                     <div className={s.songRow}>
                       <Artwork music={music} size={40} />
                       <span className={s.songText}>
@@ -406,66 +406,6 @@ export function MemoryEditPage() {
                         </button>
                       </span>
                     </div>
-                    {isNew ? null : openListen === song.musicId ? (
-                      <div className={s.listen}>
-                        <span className={f.label}>この曲を聴き始めた日</span>
-                        <FuzzyDateInput
-                          value={song.listenedFrom ?? form.date}
-                          onChange={(listenedFrom) => updateSong(song.musicId, { listenedFrom })}
-                          allowRange={false}
-                          showPlacement={false}
-                          label="聴き始めた日"
-                        />
-                        <div className={f.row} style={{ marginTop: 6 }}>
-                          {releaseDatePoint(music?.releaseDate) && (
-                            <button
-                              type="button"
-                              className={`${f.button} ${f.small}`}
-                              style={{ flex: 'none' }}
-                              onClick={() => {
-                                updateSong(song.musicId, { listenedFrom: { start: releaseDatePoint(music?.releaseDate)! } })
-                                toast({ message: 'リリース日を入れました。確認・修正してから保存してください' })
-                              }}
-                            >
-                              リリース日を入れる
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className={`${f.ghost} ${f.small}`}
-                            style={{ flex: 'none' }}
-                            onClick={() => updateSong(song.musicId, { listenedFrom: null })}
-                          >
-                            指定しない
-                          </button>
-                          <button
-                            type="button"
-                            className={`${f.button} ${f.small}`}
-                            style={{ flex: 'none' }}
-                            onClick={() => setOpenListen(null)}
-                          >
-                            閉じる
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className={s.listenToggle}
-                        onClick={() => {
-                          if (!song.listenedFrom)
-                            updateSong(song.musicId, {
-                              listenedFrom: form.date.end ? { start: form.date.start } : form.date,
-                            })
-                          setOpenListen(song.musicId)
-                        }}
-                      >
-                        {song.listenedFrom
-                          ? `聴き始めた日：${formatListen(song.listenedFrom)}`
-                          : '聴き始めた日を記録する'}
-                      </button>
-                    )}
-                    {listenError && <span className={f.error}>{listenError}</span>}
                   </li>
                 )
               })}
@@ -628,13 +568,10 @@ export function MemoryEditPage() {
         onPick={(musicId) => {
           setSongPicker(false)
           if (!form.songs.some((x) => x.musicId === musicId))
-            update({ songs: [...form.songs, { musicId, listenedFrom: null }] })
+            update({ songs: [...form.songs, { musicId }] })
         }}
       />
     </div>
   )
 }
 
-function formatListen(d: FuzzyDate): string {
-  return validateFuzzyDate(d) ? '（日付を確認してください）' : formatFuzzyDate(d)
-}

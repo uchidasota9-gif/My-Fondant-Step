@@ -10,6 +10,7 @@ import type { PlacementUpdate } from '../domain/reorder'
 import type {
   ArchiveSnapshot,
   Draft,
+  Folder,
   FrameMode,
   Memory,
   MemoryGroup,
@@ -28,7 +29,7 @@ import { type ArchiveDB, newId, nowIso } from './db'
 
 export async function loadSnapshot(db: ArchiveDB): Promise<ArchiveSnapshot> {
   return db.transaction('r', db.dataTables, async () => {
-    const [memories, music, groups, memoryMusic, memoryGroups, relations, photos] = await Promise.all([
+    const [memories, music, groups, memoryMusic, memoryGroups, relations, photos, folders] = await Promise.all([
       db.memories.toArray(),
       db.music.toArray(),
       db.groups.toArray(),
@@ -36,8 +37,9 @@ export async function loadSnapshot(db: ArchiveDB): Promise<ArchiveSnapshot> {
       db.memoryGroups.toArray(),
       db.relations.toArray(),
       db.photos.toArray(),
+      db.folders.toArray(),
     ])
-    return { memories, music, groups, memoryMusic, memoryGroups, relations, photos }
+    return { memories, music, groups, memoryMusic, memoryGroups, relations, photos, folders }
   })
 }
 
@@ -68,7 +70,7 @@ export interface MemoryInput {
   affiliations: string[]
   place: string
   /** 並び順どおり（先頭が代表曲） */
-  songs: { musicId: string; listenedFrom: FuzzyDate | null }[]
+  songs: { musicId: string }[]
   groupIds: string[]
   /** 並び順どおり。写真は事前に addPhoto で保存済みであること */
   photoIds: string[]
@@ -142,7 +144,6 @@ export async function saveMemory(
         memoryId: id,
         musicId: s.musicId,
         order: songLinks.length,
-        listenedFrom: s.listenedFrom ? normalizeFuzzyDate(s.listenedFrom) : null,
         createdAt: old?.createdAt ?? now,
       })
     })
@@ -287,27 +288,42 @@ export async function saveMusic(db: ArchiveDB, input: MusicInput, id?: string): 
 
 /**
  * 曲をまとめて登録する（一斉登録用。1つのトランザクションで行う）。
- * 同じ iTunes の曲、または曲名とアーティストが同じ曲がすでにあれば登録しない。
+ * 同じ iTunes の曲、または曲名とアーティストが同じ曲がすでにあれば登録せず、その曲を使う。
+ * folder を指定すると、登録した曲と登録済みだった曲を、入力の順にそのフォルダへ入れる。
  */
-export async function addMusicBulk(db: ArchiveDB, inputs: MusicInput[]): Promise<{ added: number; skipped: number }> {
+export async function addMusicBulk(
+  db: ArchiveDB,
+  inputs: MusicInput[],
+  folder?: FolderTarget,
+): Promise<{ added: number; skipped: number; musicIds: string[]; folderId: string | null }> {
   let added = 0
   let skipped = 0
-  await db.transaction('rw', [db.music, db.settings], async () => {
+  const musicIds: string[] = []
+  let folderId: string | null = null
+  await db.transaction('rw', [db.music, db.folders, db.settings], async () => {
     const existing = await db.music.toArray()
-    const tracks = new Set(existing.map((m) => m.itunesTrackId).filter((t) => t !== null))
-    const signatures = new Set(existing.map((m) => entryKey(m.title, m.artist)))
+    const byTrack = new Map(existing.filter((m) => m.itunesTrackId !== null).map((m) => [m.itunesTrackId!, m.id]))
+    const bySignature = new Map(existing.map((m) => [entryKey(m.title, m.artist), m.id]))
     const now = nowIso()
     const rows: Music[] = []
     for (const input of inputs) {
-      const sig = entryKey(input.title, input.artist)
-      if (!input.title.trim() || (input.itunesTrackId !== null && tracks.has(input.itunesTrackId)) || signatures.has(sig)) {
+      if (!input.title.trim()) {
         skipped++
         continue
       }
-      if (input.itunesTrackId !== null) tracks.add(input.itunesTrackId)
-      signatures.add(sig)
+      const sig = entryKey(input.title, input.artist)
+      const same = (input.itunesTrackId !== null ? byTrack.get(input.itunesTrackId) : undefined) ?? bySignature.get(sig)
+      if (same) {
+        skipped++
+        musicIds.push(same)
+        continue
+      }
+      const id = newId()
+      if (input.itunesTrackId !== null) byTrack.set(input.itunesTrackId, id)
+      bySignature.set(sig, id)
+      musicIds.push(id)
       rows.push({
-        id: newId(),
+        id,
         title: input.title.trim(),
         artist: input.artist.trim(),
         album: input.album.trim(),
@@ -322,9 +338,11 @@ export async function addMusicBulk(db: ArchiveDB, inputs: MusicInput[]): Promise
     }
     await db.music.bulkAdd(rows)
     added = rows.length
-    if (added) await markChanged(db)
+    if (folder) folderId = await putIntoFolder(db, folder, musicIds, now)
+    if (added || folder) await markChanged(db)
   })
-  return { added, skipped }
+  // 一覧に同じ曲が2回あっても、フォルダには1回だけ入る
+  return { added, skipped, musicIds: appendUnique([], musicIds), folderId }
 }
 
 /** 検索結果から曲を登録する。同じ iTunes の曲がすでにあればそれを使う。 */
@@ -339,6 +357,10 @@ export async function addMusicFromSearch(db: ArchiveDB, input: MusicInput): Prom
 export async function deleteMusic(db: ArchiveDB, id: string): Promise<void> {
   await db.transaction('rw', [...db.dataTables, db.photoData, db.settings], async () => {
     await db.memoryMusic.where('musicId').equals(id).delete()
+    // フォルダからも外す
+    const folders = await db.folders.filter((f) => f.musicIds.includes(id)).toArray()
+    const now = nowIso()
+    await db.folders.bulkPut(folders.map((f) => ({ ...f, musicIds: f.musicIds.filter((x) => x !== id), updatedAt: now })))
     const photoIds = (await db.photos.where('[ownerType+ownerId]').equals(['music', id]).toArray()).map((p) => p.id)
     await db.photos.bulkDelete(photoIds)
     await db.photoData.bulkDelete(photoIds)
@@ -348,12 +370,7 @@ export async function deleteMusic(db: ArchiveDB, id: string): Promise<void> {
 }
 
 /** 既存の思い出に曲を追加する（すでにあれば何もしない） */
-export async function linkMusic(
-  db: ArchiveDB,
-  memoryId: string,
-  musicId: string,
-  listenedFrom: FuzzyDate | null = null,
-): Promise<{ added: boolean }> {
+export async function linkMusic(db: ArchiveDB, memoryId: string, musicId: string): Promise<{ added: boolean }> {
   let added = false
   await db.transaction('rw', [db.memoryMusic, db.memories, db.music, db.settings], async () => {
     const [memory, music] = await Promise.all([db.memories.get(memoryId), db.music.get(musicId)])
@@ -365,7 +382,6 @@ export async function linkMusic(
       memoryId,
       musicId,
       order: links.length,
-      listenedFrom: listenedFrom ? normalizeFuzzyDate(listenedFrom) : null,
       createdAt: nowIso(),
     })
     added = true
@@ -386,11 +402,154 @@ export async function unlinkMusic(db: ArchiveDB, linkId: string): Promise<void> 
   })
 }
 
-export async function updateListenedFrom(db: ArchiveDB, linkId: string, listenedFrom: FuzzyDate | null): Promise<void> {
+/**
+ * 1曲を複数の思い出から外す（曲と思い出は残る）。
+ * その曲しか入っていない思い出は、曲が1つもなくなるため外さない（blocked に返す）。
+ * 元に戻すときは、返した関連を restoreMusicLinks に渡す。
+ */
+export async function unlinkMusicFromMemories(
+  db: ArchiveDB,
+  musicId: string,
+  memoryIds: string[],
+): Promise<{ removed: MemoryMusic[]; blocked: string[] }> {
+  const removed: MemoryMusic[] = []
+  const blocked: string[] = []
   await db.transaction('rw', [db.memoryMusic, db.settings], async () => {
-    const link = await db.memoryMusic.get(linkId)
-    if (!link) throw new Error('関連が見つかりません')
-    await db.memoryMusic.put({ ...link, listenedFrom: listenedFrom ? normalizeFuzzyDate(listenedFrom) : null })
+    for (const memoryId of new Set(memoryIds)) {
+      const links = (await db.memoryMusic.where('memoryId').equals(memoryId).toArray()).sort((a, b) => a.order - b.order)
+      const link = links.find((l) => l.musicId === musicId)
+      if (!link) continue
+      if (links.length <= 1) {
+        blocked.push(memoryId)
+        continue
+      }
+      await db.memoryMusic.delete(link.id)
+      await db.memoryMusic.bulkPut(links.filter((l) => l.id !== link.id).map((l, i) => ({ ...l, order: i })))
+      removed.push(link)
+    }
+    if (removed.length) await markChanged(db)
+  })
+  return { removed, blocked }
+}
+
+/** 外した関連を元の位置に戻す（元に戻す操作用。思い出か曲が削除されていれば戻さない） */
+export async function restoreMusicLinks(db: ArchiveDB, links: MemoryMusic[]): Promise<void> {
+  await db.transaction('rw', [db.memoryMusic, db.memories, db.music, db.settings], async () => {
+    for (const link of links) {
+      const [memory, music] = await Promise.all([db.memories.get(link.memoryId), db.music.get(link.musicId)])
+      if (!memory || !music) continue
+      const current = (await db.memoryMusic.where('memoryId').equals(link.memoryId).toArray()).sort((a, b) => a.order - b.order)
+      if (current.some((l) => l.musicId === link.musicId)) continue
+      current.splice(Math.min(link.order, current.length), 0, link)
+      await db.memoryMusic.bulkPut(current.map((l, i) => ({ ...l, order: i })))
+    }
+    await markChanged(db)
+  })
+}
+
+// ───────────────────────── フォルダ ─────────────────────────
+
+/** フォルダに入れる先（id があれば既存のフォルダ、なければ新しく作る） */
+export interface FolderTarget {
+  id?: string
+  name: string
+  source: Folder['source']
+  sourceId: string | null
+}
+
+export function folderName(name: string): string {
+  return name.trim().slice(0, 100) || '名前のないフォルダ'
+}
+
+function appendUnique(list: string[], ids: string[]): string[] {
+  const seen = new Set(list)
+  const out = [...list]
+  for (const id of ids) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+  }
+  return out
+}
+
+/** トランザクションの中で呼ぶ。既存のフォルダなら末尾に追加（すでに入っている曲はそのまま） */
+async function putIntoFolder(db: ArchiveDB, target: FolderTarget, musicIds: string[], now: string): Promise<string> {
+  const existing = target.id ? await db.folders.get(target.id) : undefined
+  if (existing) {
+    await db.folders.put({ ...existing, musicIds: appendUnique(existing.musicIds, musicIds), updatedAt: now })
+    return existing.id
+  }
+  const id = newId()
+  await db.folders.put({
+    id,
+    name: folderName(target.name),
+    source: target.source,
+    sourceId: target.sourceId,
+    musicIds: appendUnique([], musicIds),
+    createdAt: now,
+    updatedAt: now,
+  })
+  return id
+}
+
+export async function createFolder(db: ArchiveDB, name: string, musicIds: string[] = []): Promise<string> {
+  let id = ''
+  await db.transaction('rw', [db.folders, db.music, db.settings], async () => {
+    const valid = (await db.music.bulkGet(musicIds)).filter((m) => m !== undefined).map((m) => m.id)
+    id = await putIntoFolder(db, { name, source: 'manual', sourceId: null }, valid, nowIso())
+    await markChanged(db)
+  })
+  return id
+}
+
+export async function renameFolder(db: ArchiveDB, id: string, name: string): Promise<void> {
+  await db.transaction('rw', [db.folders, db.settings], async () => {
+    const folder = await db.folders.get(id)
+    if (!folder) throw new Error('フォルダが見つかりません')
+    await db.folders.put({ ...folder, name: folderName(name), updatedAt: nowIso() })
+    await markChanged(db)
+  })
+}
+
+/** フォルダだけを削除する（中の曲は残る） */
+export async function deleteFolder(db: ArchiveDB, id: string): Promise<void> {
+  await db.transaction('rw', [db.folders, db.settings], async () => {
+    await db.folders.delete(id)
+    await markChanged(db)
+  })
+}
+
+export async function addToFolder(db: ArchiveDB, folderId: string, musicIds: string[]): Promise<void> {
+  await db.transaction('rw', [db.folders, db.music, db.settings], async () => {
+    if (!(await db.folders.get(folderId))) throw new Error('フォルダが見つかりません')
+    const valid = (await db.music.bulkGet(musicIds)).filter((m) => m !== undefined).map((m) => m.id)
+    await putIntoFolder(db, { id: folderId, name: '', source: 'manual', sourceId: null }, valid, nowIso())
+    await markChanged(db)
+  })
+}
+
+/** フォルダから曲を外す（曲は残る）。元に戻せるよう、外した位置を返す */
+export async function removeFromFolder(db: ArchiveDB, folderId: string, musicId: string): Promise<number> {
+  let index = -1
+  await db.transaction('rw', [db.folders, db.settings], async () => {
+    const folder = await db.folders.get(folderId)
+    if (!folder) return
+    index = folder.musicIds.indexOf(musicId)
+    if (index < 0) return
+    await db.folders.put({ ...folder, musicIds: folder.musicIds.filter((x) => x !== musicId), updatedAt: nowIso() })
+    await markChanged(db)
+  })
+  return index
+}
+
+/** 外した曲を元の位置に戻す（元に戻す操作用） */
+export async function reinsertIntoFolder(db: ArchiveDB, folderId: string, musicId: string, index: number): Promise<void> {
+  await db.transaction('rw', [db.folders, db.music, db.settings], async () => {
+    const folder = await db.folders.get(folderId)
+    if (!folder || folder.musicIds.includes(musicId) || !(await db.music.get(musicId))) return
+    const next = [...folder.musicIds]
+    next.splice(Math.max(0, Math.min(index, next.length)), 0, musicId)
+    await db.folders.put({ ...folder, musicIds: next, updatedAt: nowIso() })
     await markChanged(db)
   })
 }

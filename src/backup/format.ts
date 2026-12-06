@@ -91,8 +91,19 @@ const memoryMusicSchema = z.object({
   memoryId: id,
   musicId: id,
   order: z.number(),
-  listenedFrom: z.nullable(fuzzyDateSchema),
+  /** 廃止した項目（古いバックアップのみ。復元時に思い出の文章へ移す） */
+  listenedFrom: z.optional(z.nullable(fuzzyDateSchema)),
   createdAt: iso,
+})
+
+const folderSchema = z.object({
+  id,
+  name: z.string(),
+  source: z.enum(['youtube', 'list', 'manual']),
+  sourceId: z.nullable(z.string()),
+  musicIds: z.array(id),
+  createdAt: iso,
+  updatedAt: iso,
 })
 
 const memoryGroupSchema = z.object({ id, memoryId: id, groupId: id, createdAt: iso })
@@ -119,6 +130,8 @@ export const backupDataSchema = z.object({
   memoryGroups: z.array(memoryGroupSchema),
   relations: z.array(relationSchema),
   photos: z.array(photoSchema),
+  /** 0.5.0 で追加（それ以前のバックアップにはない） */
+  folders: z.optional(z.array(folderSchema)),
   settings: z.array(z.object({ key: z.string(), value: z.unknown() })),
 })
 

@@ -42,12 +42,13 @@ const snapshot: ArchiveSnapshot = {
   ],
   groups: [{ id: 'g1', name: '高校時代', description: '青春の日々', date: null, coverPhotoId: null, frameMode: 'auto', createdAt: now, updatedAt: now }],
   memoryMusic: [
-    { id: 'l1', memoryId: 'm1', musicId: 'u1', order: 0, listenedFrom: null, createdAt: now },
-    { id: 'l2', memoryId: 'm2', musicId: 'u2', order: 0, listenedFrom: null, createdAt: now },
+    { id: 'l1', memoryId: 'm1', musicId: 'u1', order: 0, createdAt: now },
+    { id: 'l2', memoryId: 'm2', musicId: 'u2', order: 0, createdAt: now },
   ],
   memoryGroups: [{ id: 'g-l1', memoryId: 'm2', groupId: 'g1', createdAt: now }],
   relations: [],
   photos: [],
+  folders: [],
 }
 const order = ['m3', 'm1', 'm2']
 const index = buildSearchIndex(snapshot)

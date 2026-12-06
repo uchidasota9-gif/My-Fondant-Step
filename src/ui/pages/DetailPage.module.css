@@ -125,12 +125,6 @@
   color: var(--graphite);
 }
 
-.listen {
-  font-size: 12px;
-  color: var(--accent);
-  margin-top: 2px;
-}
-
 .dangerZone {
   margin-top: 48px;
   padding-top: 20px;

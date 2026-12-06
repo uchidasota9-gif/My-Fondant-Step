@@ -20,18 +20,36 @@ test('曲名の一覧を貼り付けて、iTunes で照合してからまとめ�
   await expect(rows.nth(2)).toContainText('見つからない')
   await expect(rows.nth(2)).toContainText('曲名・アーティストだけで登録します')
 
+  // 貼り付けた一覧は「貼り付けた一覧（M月D日）」というフォルダにまとまる（名前は変えられる）
+  const folderName = page.getByLabel('フォルダの名前')
+  await expect(page.getByLabel('まとめるフォルダ')).toHaveValue('new')
+  await expect(folderName).toHaveValue(/^貼り付けた一覧（\d+月\d+日）$/)
+  await folderName.fill('はじめての一覧')
   await page.getByRole('button', { name: '3曲を登録' }).click()
-  await expect(page.getByText('3曲を登録しました')).toBeVisible()
-  await expect(page.getByRole('link', { name: /チェリー/ })).toBeVisible()
-  await expect(page.getByRole('link', { name: /知らない曲/ })).toBeVisible()
+  await expect(page.getByText('3曲を登録し、フォルダ「はじめての一覧」に3曲をまとめました')).toBeVisible()
+  // 登録後はフォルダの画面へ。一覧と同じ順番で入っている
+  await expect(page.getByRole('heading', { name: 'はじめての一覧' })).toBeVisible()
+  const songsInFolder = page.locator('ul li a[href*="#/songs/"] [class*="rowTitle"]')
+  await expect(songsInFolder).toHaveText(['チェリー', '高嶺の花子さん', '知らない曲'])
 
-  // もう一度同じ一覧を読み込むと、すべて登録済み
-  await page.getByRole('link', { name: 'まとめて登録' }).click()
+  // 登録済みの曲を含む一覧を読み込むと、登録済みの曲は二重に登録せず、フォルダにだけ入れる
+  await page.goto('#/songs/import')
   await page.getByRole('tab', { name: '曲名の一覧' }).click()
-  await page.getByPlaceholder(/チェリー \/ スピッツ/).fill('チェリー / スピッツ\n知らない曲 / 誰か')
+  await page.getByPlaceholder(/チェリー \/ スピッツ/).fill('知らない曲 / 誰か\nチェリー / スピッツ')
   await page.getByRole('button', { name: '読み込む' }).click()
   await expect(page.locator('li[data-status="existing"]')).toHaveCount(2)
-  await expect(page.getByRole('button', { name: '0曲を登録' })).toBeDisabled()
+  // 同じフォルダを選び、すべて入っていれば押せない（押しても何も変わらないため）
+  await page.getByLabel('まとめるフォルダ').selectOption({ label: '「はじめての一覧」に追加（3曲）' })
+  await expect(page.getByRole('button', { name: 'すべてフォルダに入っています' })).toBeDisabled()
+  // 新しいフォルダなら、登録済みの曲だけでまとめられる
+  await page.getByLabel('まとめるフォルダ').selectOption('new')
+  await folderName.fill('2曲だけ')
+  await page.getByRole('button', { name: 'フォルダにまとめる' }).click()
+  await expect(page.getByText('フォルダ「2曲だけ」に2曲をまとめました（新しく登録した曲はありません）')).toBeVisible()
+  await expect(songsInFolder).toHaveText(['知らない曲', 'チェリー'])
+  await page.goto('#/songs')
+  await expect(page.getByRole('heading', { name: 'すべての曲（3）' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'フォルダ' }).getByRole('link')).toHaveCount(2)
 })
 
 test('YouTube のプレイリスト URL から読み込める（API キーは端末に保存、参照元を送る）', async ({ page }) => {
@@ -85,8 +103,21 @@ test('YouTube のプレイリスト URL から読み込める（API キーは端
   // 候補を「照合しない」に変えることもできる
   await page.getByLabel('高嶺の花子さんの候補').selectOption('-1')
   await expect(rows.nth(1)).toContainText('曲名・アーティストだけで登録します')
+  // フォルダの名前はプレイリストの名前
+  await expect(page.getByLabel('フォルダの名前')).toHaveValue('青春のプレイリスト')
   await page.getByRole('button', { name: '2曲を登録' }).click()
-  await expect(page.getByText('2曲を登録しました')).toBeVisible()
+  await expect(page.getByText('2曲を登録し、フォルダ「青春のプレイリスト」に2曲をまとめました')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '青春のプレイリスト' })).toBeVisible()
+  await expect(page.getByText('2曲・YouTube のプレイリストから')).toBeVisible()
+
+  // 同じプレイリストをもう一度読み込むと、同じフォルダに追加する設定になる
+  await page.goto('#/songs/import')
+  await page.getByPlaceholder('https://music.youtube.com/playlist?list=…').fill('https://youtube.com/playlist?list=PLabcdefghijk123')
+  await page.getByRole('button', { name: '読み込む' }).click()
+  await expect(page.locator('li[data-status="existing"]')).toHaveCount(2)
+  await expect(page.getByLabel('まとめるフォルダ')).not.toHaveValue('new')
+  await expect(page.getByLabel('フォルダの名前')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'すべてフォルダに入っています' })).toBeDisabled()
 
   // API キーは設定画面でも確認・削除できる
   await page.goto('#/settings')
@@ -125,13 +156,13 @@ test('英語・ローマ字表記の曲（YouTube Music の「Spitz - Topic」�
   // そのアーティストにない曲名は、無関係な曲を選ばない
   await expect(rows.nth(2)).toContainText('見つからない')
   await page.getByRole('button', { name: '3曲を登録' }).click()
-  await expect(page.getByText('3曲を登録しました')).toBeVisible()
+  await expect(page.getByText('3曲を登録し、フォルダ「English names」に3曲をまとめました')).toBeVisible()
   // 登録される名前は iTunes の日本語表記
   await expect(page.getByRole('link', { name: /チェリー/ })).toBeVisible()
   await expect(page.getByRole('link', { name: /高嶺の花子さん/ })).toBeVisible()
 })
 
-test('思い出の日付・聴き始めた日に、曲のリリース日を一旦入れられる（保存するまで確定しない）', async ({ page }) => {
+test('思い出の日付に、曲のリリース日を一旦入れられる（保存するまで確定しない）', async ({ page }) => {
   await mockItunes(page)
   await page.goto('#/memory/new')
   await page.getByPlaceholder('例：入学式の帰り道').fill('リリースの頃')
@@ -156,14 +187,6 @@ test('思い出の日付・聴き始めた日に、曲のリリース日を一�
   await setDate(page, { p: 'month', y: 1996, m: 5 })
   await page.getByRole('button', { name: '保存する' }).click()
   await expect(page.getByText('1996年5月').first()).toBeVisible()
-
-  // 聴き始めた日にも入れられる
-  await page.getByRole('link', { name: '編集' }).click()
-  await page.getByRole('button', { name: '聴き始めた日を記録する' }).click()
-  await page.getByRole('button', { name: 'リリース日を入れる' }).click()
-  await expect(page.getByLabel('聴き始めた日の年')).toHaveValue('1996')
-  await page.getByRole('button', { name: '保存する' }).click()
-  await expect(page.getByRole('link', { name: /チェリー.*聴き始めた日：1996年4月10日/ })).toBeVisible()
 })
 
 test('手入力の曲にもリリース日を設定でき、日付の入力で使える', async ({ page }) => {

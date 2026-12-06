@@ -3,9 +3,10 @@
  * スキーマを変更するときは version を上げ、upgrade で既存データを移行すること（削除して作り直さない）。
  */
 import Dexie, { type Table } from 'dexie'
-import { mergeSituationIntoBody } from '../domain/migrations'
+import { mergeSituationIntoBody, withoutListenedFrom } from '../domain/migrations'
 import type {
   Draft,
+  Folder,
   Memory,
   MemoryGroup,
   MemoryMusic,
@@ -18,9 +19,9 @@ import type {
 } from '../domain/types'
 
 export const DB_NAME = 'fondant-step'
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
-/** テーブルとインデックスの定義（v1 から変更なし） */
+/** v1・v2 のテーブルとインデックスの定義 */
 export const STORES = {
   memories: 'id, updatedAt',
   music: 'id, itunesTrackId, updatedAt',
@@ -34,6 +35,9 @@ export const STORES = {
   settings: 'key',
 }
 
+/** v3：曲のフォルダを追加 */
+export const STORES_V3 = { ...STORES, folders: 'id, sourceId, updatedAt' }
+
 export class ArchiveDB extends Dexie {
   memories!: Table<Memory, string>
   music!: Table<Music, string>
@@ -45,6 +49,7 @@ export class ArchiveDB extends Dexie {
   photoData!: Table<PhotoData, string>
   drafts!: Table<Draft, string>
   settings!: Table<SettingRow, string>
+  folders!: Table<Folder, string>
 
   constructor(name = DB_NAME) {
     super(name)
@@ -61,11 +66,26 @@ export class ArchiveDB extends Dexie {
             delete m.situation
           }),
       )
+    // v3：曲のフォルダを追加。「聴き始めた日」を廃止し、入力済みの日付は思い出の文章の末尾に移す
+    this.version(3)
+      .stores(STORES_V3)
+      .upgrade(async (tx) => {
+        const [memories, links, music] = await Promise.all([
+          tx.table('memories').toArray() as Promise<Memory[]>,
+          tx.table('memoryMusic').toArray() as Promise<(MemoryMusic & { listenedFrom?: unknown })[]>,
+          tx.table('music').toArray() as Promise<Music[]>,
+        ])
+        const titles = new Map(music.map((m) => [m.id, m.title]))
+        const result = withoutListenedFrom(memories, links, (id) => titles.get(id))
+        const changed = result.memories.filter((m, i) => m !== memories[i])
+        await tx.table('memories').bulkPut(changed)
+        await tx.table('memoryMusic').bulkPut(result.links)
+      })
   }
 
   /** 思い出・曲・グループとその関連（写真のバイナリ以外）を扱うテーブル */
   get dataTables() {
-    return [this.memories, this.music, this.groups, this.memoryMusic, this.memoryGroups, this.relations, this.photos]
+    return [this.memories, this.music, this.groups, this.memoryMusic, this.memoryGroups, this.relations, this.photos, this.folders]
   }
 }
 

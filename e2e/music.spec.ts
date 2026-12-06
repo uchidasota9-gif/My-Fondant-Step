@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { addSong, mockItunes, setDate } from './helpers.ts'
+import { addSong, createMemory, mockItunes, setDate } from './helpers.ts'
 
-test('曲を検索して追加し、手入力の曲も追加し、聴き始めた日を思い出とは別に記録できる', async ({ page }) => {
+test('曲を検索して追加し、手入力の曲も追加できる（「聴き始めた日」の項目はない）', async ({ page }) => {
   await mockItunes(page)
   await page.goto('#/memory/new')
   await page.getByPlaceholder('例：入学式の帰り道').fill('入学式の帰り道')
@@ -25,20 +25,116 @@ test('曲を検索して追加し、手入力の曲も追加し、聴き始め�
 
   await page.getByRole('button', { name: '保存する' }).click()
   await expect(page.getByRole('heading', { name: '入学式の帰り道' })).toBeVisible()
-
-  // 曲ごとに聴き始めた日を記録（思い出の日付とは別。保存後の「編集」で入力する）
-  await page.getByRole('link', { name: '編集' }).click()
-  await page.getByRole('button', { name: '聴き始めた日を記録する' }).first().click()
-  const listen = page.locator('[class*="listen"]').first()
-  await setDate(page, { p: 'day', y: 2024, m: 4, d: 10 }, '聴き始めた日', listen)
-  await listen.getByRole('button', { name: '閉じる' }).click()
-  await expect(page.getByText('聴き始めた日：2024年4月10日')).toBeVisible()
-  await page.getByRole('button', { name: '保存する' }).click()
-
-  // 詳細ページ：思い出の日付と、曲ごとの聴き始めた日が別々に表示される
-  await expect(page.getByRole('link', { name: /チェリー.*聴き始めた日：2024年4月10日/ })).toBeVisible()
-  await expect(page.getByRole('link', { name: /校歌.*聴き始めた日：未記録/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /チェリー/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /校歌/ })).toBeVisible()
   await expect(page.getByText('2024年4月12日').first()).toBeVisible()
+  await expect(page.getByText('聴き始めた日')).toHaveCount(0)
+
+  // 編集画面にも「聴き始めた日」はない
+  await page.getByRole('link', { name: '編集' }).click()
+  await expect(page.getByRole('button', { name: '保存する' })).toBeVisible()
+  await expect(page.getByText('聴き始めた日')).toHaveCount(0)
+
+  // 曲の一覧と詳細では、その曲の最初の思い出の日付を表示する
+  await page.goto('#/songs')
+  await expect(page.getByRole('link', { name: /チェリー/ })).toContainText('最初の思い出 2024年4月12日')
+  await page.getByRole('link', { name: /チェリー/ }).click()
+  await expect(page.locator('dt', { hasText: '最初の思い出' }).locator('+ dd')).toHaveText('2024年4月12日')
+})
+
+test('曲の「≡」から、思い出から外す・フォルダに入れる・アプリから削除ができる', async ({ page }) => {
+  // 「文化祭」は青い歌と赤い歌、「卒業式」は青い歌だけ
+  await createMemory(page, { title: '文化祭', date: { p: 'year', y: 2014 }, song: '青い歌' })
+  await page.getByRole('link', { name: '編集' }).click()
+  await addSong(page, '赤い歌')
+  await page.getByRole('button', { name: '保存する' }).click()
+  await expect(page.getByRole('link', { name: /赤い歌/ })).toBeVisible()
+  await createMemory(page, { title: '卒業式', date: { p: 'year', y: 2015 }, song: '青い歌' })
+
+  // ── 思い出から外す（その曲しかない思い出は外せない。元に戻せる）──
+  await page.goto('#/songs')
+  const blueRow = page.getByRole('link', { name: /青い歌/ })
+  await expect(blueRow).toContainText('思い出 2件')
+  await page.getByRole('button', { name: '「青い歌」のメニュー' }).click()
+  const menu = page.getByRole('dialog', { name: '青い歌' })
+  await expect(menu.getByText('2件の思い出に入っています')).toBeVisible()
+  await menu.getByRole('button', { name: /思い出から外す/ }).click()
+  const unlink = page.getByRole('dialog', { name: '思い出から外す' })
+  await expect(unlink.getByRole('checkbox', { name: /卒業式/ })).toBeDisabled()
+  await expect(unlink.getByText('この曲しか入っていないため外せません')).toBeVisible()
+  await expect(unlink.getByRole('button', { name: '0件の思い出から外す' })).toBeDisabled()
+  await unlink.getByRole('checkbox', { name: /文化祭/ }).check()
+  await unlink.getByRole('button', { name: '1件の思い出から外す' }).click()
+  await expect(page.getByText('1件の思い出から外しました')).toBeVisible()
+  await expect(blueRow).toContainText('思い出 1件')
+  await page.getByRole('button', { name: '元に戻す' }).click()
+  await expect(blueRow).toContainText('思い出 2件')
+
+  // ── フォルダに入れる（新しいフォルダを作る・既存のフォルダに入れる）──
+  await page.getByRole('button', { name: '「青い歌」のメニュー' }).click()
+  await menu.getByRole('button', { name: /フォルダに追加/ }).click()
+  const folderSheet = page.getByRole('dialog', { name: 'フォルダに追加' })
+  await folderSheet.getByLabel('新しいフォルダの名前').fill('学生時代')
+  await folderSheet.getByRole('button', { name: '作って追加' }).click()
+  await expect(folderSheet.getByRole('button', { name: /学生時代/ })).toHaveAttribute('aria-pressed', 'true')
+  await folderSheet.getByRole('button', { name: '閉じる' }).click()
+  await page.getByRole('button', { name: '「赤い歌」のメニュー' }).click()
+  await page.getByRole('dialog', { name: '赤い歌' }).getByRole('button', { name: /フォルダに追加/ }).click()
+  await folderSheet.getByRole('button', { name: /学生時代/ }).click()
+  await expect(folderSheet.getByRole('button', { name: /学生時代/ })).toHaveAttribute('aria-pressed', 'true')
+  await folderSheet.getByRole('button', { name: '閉じる' }).click()
+
+  // 曲タブの上にフォルダが並ぶ
+  const strip = page.getByRole('region', { name: 'フォルダ' })
+  await expect(strip.getByRole('link', { name: /学生時代/ })).toContainText('2曲')
+  await expect(page.getByRole('heading', { name: 'すべての曲（2）' })).toBeVisible()
+  await strip.getByRole('link', { name: /学生時代/ }).click()
+  await expect(page.getByRole('heading', { name: '学生時代' })).toBeVisible()
+  const songsInFolder = page.locator('ul li a[href*="#/songs/"] [class*="rowTitle"]')
+  await expect(songsInFolder).toHaveText(['青い歌', '赤い歌'])
+
+  // フォルダの中の「≡」では、このフォルダから外せる（曲は残る。元の位置に戻せる）
+  await page.getByRole('button', { name: '「青い歌」のメニュー' }).click()
+  await page.getByRole('dialog', { name: '青い歌' }).getByRole('button', { name: /「学生時代」から外す/ }).click()
+  await expect(songsInFolder).toHaveText(['赤い歌'])
+  await page.getByRole('button', { name: '元に戻す' }).click()
+  await expect(songsInFolder).toHaveText(['青い歌', '赤い歌'])
+
+  // フォルダの名前の変更と削除（曲は残る）
+  await page.getByRole('button', { name: 'フォルダのメニュー' }).click()
+  await page.getByRole('dialog', { name: '学生時代' }).getByRole('button', { name: '名前を変更' }).click()
+  await page.getByRole('dialog', { name: 'フォルダの名前' }).getByLabel('フォルダの名前').fill('高校の頃')
+  await page.getByRole('dialog', { name: 'フォルダの名前' }).getByRole('button', { name: '保存する' }).click()
+  await expect(page.getByRole('heading', { name: '高校の頃' })).toBeVisible()
+  await page.getByRole('button', { name: 'フォルダのメニュー' }).click()
+  await page.getByRole('dialog', { name: '高校の頃' }).getByRole('button', { name: /フォルダを削除/ }).click()
+  await expect(page.getByRole('alertdialog')).toContainText('中の曲（2曲）はアプリに残ります')
+  await page.getByRole('alertdialog').getByRole('button', { name: '削除する' }).click()
+  await expect(page).toHaveURL(/#\/songs$/)
+  await expect(page.getByRole('region', { name: 'フォルダ' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'すべての曲（2）' })).toBeVisible()
+
+  // ── アプリから削除（思い出は残る）──
+  await page.getByRole('button', { name: '「赤い歌」のメニュー' }).click()
+  await page.getByRole('dialog', { name: '赤い歌' }).getByRole('button', { name: /アプリから削除/ }).click()
+  await expect(page.getByRole('alertdialog')).toContainText('「赤い歌」を削除しますか？')
+  await page.getByRole('alertdialog').getByRole('button', { name: '削除する' }).click()
+  await expect(page.getByText('曲を削除しました')).toBeVisible()
+  await expect(page.getByRole('link', { name: /赤い歌/ })).toHaveCount(0)
+
+  // 曲の詳細の右上にも「≡」がある。そこで削除すると一覧に戻る
+  await blueRow.click()
+  await expect(page.getByRole('heading', { name: '青い歌' })).toBeVisible()
+  await page.getByRole('button', { name: '「青い歌」のメニュー' }).click()
+  await page.getByRole('dialog', { name: '青い歌' }).getByRole('button', { name: /アプリから削除/ }).click()
+  await expect(page.getByRole('alertdialog')).toContainText('「曲未設定」になります')
+  await page.getByRole('alertdialog').getByRole('button', { name: '削除する' }).click()
+  await expect(page).toHaveURL(/#\/songs$/)
+  await expect(page.getByText('まだ曲が登録されていません')).toBeVisible()
+  await expect(page.getByRole('link', { name: /青い歌/ })).toHaveCount(0)
+  // 思い出そのものは残っている
+  await page.goto('./')
+  await expect(page.locator('[data-memory-id]')).toHaveCount(2)
 })
 
 test('同じ曲を複数の思い出に関連付けでき、解除しても曲と思い出は残る', async ({ page }) => {

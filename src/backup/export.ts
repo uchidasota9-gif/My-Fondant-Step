@@ -37,7 +37,7 @@ export function backupFileName(date: Date, part?: { index: number; count: number
 /** バックアップ対象のデータ（下書きと写真のバイナリを除く） */
 export async function collectBackupData(db: ArchiveDB): Promise<BackupData> {
   return db.transaction('r', [...db.dataTables, db.settings], async () => {
-    const [memories, music, groups, memoryMusic, memoryGroups, relations, photos, settings] = await Promise.all([
+    const [memories, music, groups, memoryMusic, memoryGroups, relations, photos, folders, settings] = await Promise.all([
       db.memories.toArray(),
       db.music.toArray(),
       db.groups.toArray(),
@@ -45,6 +45,7 @@ export async function collectBackupData(db: ArchiveDB): Promise<BackupData> {
       db.memoryGroups.toArray(),
       db.relations.toArray(),
       db.photos.toArray(),
+      db.folders.toArray(),
       db.settings.toArray(),
     ])
     return {
@@ -55,6 +56,7 @@ export async function collectBackupData(db: ArchiveDB): Promise<BackupData> {
       memoryGroups,
       relations,
       photos: photos.filter((p): p is Photo & { ownerType: 'memory' | 'group' | 'music' } => p.ownerType !== 'draft'),
+      folders,
       // 端末ごとの秘密の値（YouTube の API キーなど）はバックアップに含めない
       settings: settings.filter((s) => !DEVICE_ONLY_SETTINGS.includes(s.key)),
     }

@@ -227,11 +227,6 @@
   line-height: 1.45;
 }
 
-.itemListen {
-  font-size: 12px;
-  color: var(--song-tone-x);
-}
-
 .itemPhoto {
   border-radius: 6px;
 }

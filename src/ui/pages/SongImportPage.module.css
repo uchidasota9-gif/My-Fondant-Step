@@ -26,6 +26,20 @@
   gap: 4px;
 }
 
+.folderPanel {
+  display: grid;
+  gap: 4px;
+  margin-top: 14px;
+  padding: 12px 14px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-m);
+  background: var(--accent-wash);
+}
+
+.folderPanel p {
+  margin: 0;
+}
+
 .status {
   margin-top: 14px;
   font-size: 14px;

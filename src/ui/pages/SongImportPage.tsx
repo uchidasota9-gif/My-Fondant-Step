@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { db } from '../../db/db'
-import { addMusicBulk, type MusicInput } from '../../db/repo'
+import { addMusicBulk, type FolderTarget, type MusicInput } from '../../db/repo'
 import { entryKey, type ImportEntry, type LineOrder, parseSongList, parseYouTubeVideo, dedupeEntries, type MatchQuality } from '../../domain/songImport'
 import { type ArtistCache, type MatchDeps, matchEntry, type MatchOutcome } from '../../services/songMatch'
 import {
@@ -60,6 +60,31 @@ function asMusic(c: SongCandidate): MusicInput {
   return candidateToMusicInput(c)
 }
 
+/** 照合結果（または曲名・アーティスト）から、登録する内容を作る */
+function toInput(r: Row): MusicInput {
+  const chosen = r.choice >= 0 ? r.candidates[r.choice] : undefined
+  if (chosen) return asMusic(chosen)
+  return {
+    title: r.entry.title,
+    artist: r.entry.artist,
+    album: '',
+    source: 'manual',
+    itunesTrackId: null,
+    artworkUrl: null,
+    trackViewUrl: null,
+    releaseDate: null,
+  }
+}
+
+/** フォルダに入れる曲（登録する曲と、登録済みの曲） */
+function folderMembers(rows: Row[]): Row[] {
+  return rows.filter((r) => r.status === 'existing' || r.include)
+}
+
+function pastedListName(now = new Date()) {
+  return `貼り付けた一覧（${now.getMonth() + 1}月${now.getDate()}日）`
+}
+
 function wait(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
     const t = setTimeout(resolve, ms)
@@ -82,12 +107,21 @@ export function SongImportPage() {
   const [loading, setLoading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [listTitle, setListTitle] = useState('')
+  /** 読み込んだ一覧の出どころ（同じ YouTube のプレイリストなら同じフォルダにまとめる） */
+  const [listSource, setListSource] = useState<{ source: 'youtube' | 'list'; sourceId: string | null }>({ source: 'list', sourceId: null })
+  /** まとめる先：'new' は新しいフォルダ、それ以外は既存のフォルダの ID */
+  const [folderChoice, setFolderChoice] = useState('new')
+  const [newFolderName, setNewFolderName] = useState('')
   const [rows, setRows] = useState<Row[] | null>(null)
   const [matching, setMatching] = useState(false)
   /** 照合にかかった時間の実測（残り時間の目安に使う。英語・ローマ字の曲は問い合わせが増えるため） */
   const [pace, setPace] = useState<{ ms: number; count: number }>({ ms: 0, count: 0 })
   const [saving, setSaving] = useState(false)
   const controller = useRef<AbortController | null>(null)
+  const rowsRef = useRef<Row[] | null>(null)
+  useEffect(() => {
+    rowsRef.current = rows
+  })
 
   useEffect(() => () => controller.current?.abort(), [])
 
@@ -99,6 +133,17 @@ export function SongImportPage() {
     () => new Set((archive?.snapshot.music ?? []).map((m) => m.itunesTrackId).filter((t) => t !== null)),
     [archive],
   )
+  /** 登録済みの曲の ID（登録時と同じ決め方：iTunes の曲 → 曲名とアーティスト） */
+  const knownMusicId = useMemo(() => {
+    const music = archive?.snapshot.music ?? []
+    const byTrack = new Map(music.filter((m) => m.itunesTrackId !== null).map((m) => [m.itunesTrackId!, m.id]))
+    const bySignature = new Map(music.map((m) => [entryKey(m.title, m.artist), m.id]))
+    return (r: Row): string | null => {
+      const input = toInput(r)
+      return (input.itunesTrackId !== null ? byTrack.get(input.itunesTrackId) : undefined) ?? bySignature.get(entryKey(input.title, input.artist)) ?? null
+    }
+  }, [archive])
+  const folders = archive?.snapshot.folders ?? []
 
   const update = (key: string, patch: Partial<Row>) =>
     setRows((cur) => cur?.map((r) => (r.entry.key === key ? { ...r, ...patch } : r)) ?? cur)
@@ -159,11 +204,16 @@ export function SongImportPage() {
     setMatching(false)
   }
 
-  const prepare = (entries: ImportEntry[], title: string) => {
+  const prepare = (entries: ImportEntry[], title: string, from: { source: 'youtube' | 'list'; sourceId: string | null }) => {
     if (!entries.length) {
       setError('曲が見つかりませんでした。内容を確認してください')
       return
     }
+    // 同じプレイリストから作ったフォルダがあれば、そこに追加する
+    const same = from.sourceId ? folders.find((x) => x.source === from.source && x.sourceId === from.sourceId) : undefined
+    setListSource(from)
+    setFolderChoice(same?.id ?? 'new')
+    setNewFolderName(from.source === 'youtube' ? title : pastedListName())
     const list: Row[] = dedupeEntries(entries).map((entry) => {
       const exists = existingSignatures.has(entryKey(entry.title, entry.artist))
       return { entry, status: exists ? 'existing' : 'waiting', candidates: [], choice: -1, include: !exists }
@@ -193,7 +243,7 @@ export function SongImportPage() {
         entries.push({ key: `y${i}`, title: parsed.title, artist: parsed.artist, source: v.title })
       })
       if (skipped) toast({ message: `削除・非公開の動画${skipped}件は除きました` })
-      prepare(entries, result.title)
+      prepare(entries, result.title, { source: 'youtube', sourceId: id })
     } catch (e) {
       setError(e instanceof YouTubeError ? e.message : `読み込めませんでした：${(e as Error).message}`)
     } finally {
@@ -203,13 +253,13 @@ export function SongImportPage() {
 
   const loadText = () => {
     setError(null)
-    prepare(parseSongList(text, order), '貼り付けた一覧')
+    prepare(parseSongList(text, order), '貼り付けた一覧', { source: 'list', sourceId: null })
   }
 
   const register = async () => {
     if (!rows) return
-    const targets = rows.filter((r) => r.include && r.status !== 'existing')
-    if (!targets.length) return
+    const members = folderMembers(rows)
+    if (!members.length) return
     if (matching) {
       const ok = await confirm({
         title: '照合の途中です',
@@ -221,23 +271,21 @@ export function SongImportPage() {
     }
     setSaving(true)
     try {
-      const inputs: MusicInput[] = targets.map((r) =>
-        r.choice >= 0 && r.candidates[r.choice]
-          ? asMusic(r.candidates[r.choice])
-          : {
-              title: r.entry.title,
-              artist: r.entry.artist,
-              album: '',
-              source: 'manual',
-              itunesTrackId: null,
-              artworkUrl: null,
-              trackViewUrl: null,
-              releaseDate: null,
-            },
-      )
-      const { added, skipped } = await addMusicBulk(db, inputs)
-      toast({ message: `${added}曲を登録しました${skipped ? `（登録済みの${skipped}曲はスキップ）` : ''}` })
-      navigate('/songs', { replace: true })
+      const existing = folderChoice === 'new' ? undefined : folders.find((x) => x.id === folderChoice)
+      // 選んだフォルダがこの間に削除されていたら、同じ名前で作り直す
+      const target: FolderTarget = existing
+        ? { id: existing.id, name: existing.name, source: existing.source, sourceId: existing.sourceId }
+        : { name: newFolderName, source: listSource.source, sourceId: listSource.sourceId }
+      // 確認のあいだに照合が進んだ分も含め、最新の行の状態で登録内容を作る
+      const inputs = folderMembers(rowsRef.current ?? rows).map(toInput)
+      const { added, musicIds, folderId } = await addMusicBulk(db, inputs, target)
+      const name = existing?.name ?? (newFolderName.trim() || '名前のないフォルダ')
+      toast({
+        message: added
+          ? `${added}曲を登録し、フォルダ「${name}」に${musicIds.length}曲をまとめました`
+          : `フォルダ「${name}」に${musicIds.length}曲をまとめました（新しく登録した曲はありません）`,
+      })
+      navigate(folderId ? `/songs/folders/${folderId}` : '/songs', { replace: true })
     } catch (e) {
       toast({ message: `登録できませんでした：${(e as Error).message}`, tone: 'error' })
     } finally {
@@ -252,6 +300,16 @@ export function SongImportPage() {
     const done = rows.filter((r) => !['waiting', 'searching'].includes(r.status)).length
     const remaining = rows.filter((r) => r.status === 'waiting').length
     const count = rows.filter((r) => r.include && r.status !== 'existing').length
+    const members = folderMembers(rows)
+    const targetFolder = folderChoice === 'new' ? undefined : folders.find((x) => x.id === folderChoice)
+    // 新しく登録する曲がなく、すべて選んだフォルダに入っているなら、押しても何も変わらない
+    const allInFolder =
+      count === 0 &&
+      targetFolder !== undefined &&
+      members.every((r) => {
+        const id = knownMusicId(r)
+        return id !== null && targetFolder.musicIds.includes(id)
+      })
     return (
       <div>
         <PageHeader title="曲をまとめて登録" fallback="/songs" />
@@ -260,6 +318,28 @@ export function SongImportPage() {
           <p className={s.lead}>
             {rows.length}曲を読み込みました。ジャケット・アルバム・リリース日を取得するため、1曲ずつ iTunes で照合しています。
           </p>
+          <div className={s.folderPanel}>
+            <label className={f.field}>
+              <span className={f.label}>まとめるフォルダ</span>
+              <select className={f.select} value={folderChoice} onChange={(e) => setFolderChoice(e.target.value)}>
+                <option value="new">新しいフォルダを作る</option>
+                {folders.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    「{x.name}」に追加（{x.musicIds.length}曲）
+                  </option>
+                ))}
+              </select>
+            </label>
+            {folderChoice === 'new' && (
+              <label className={f.field}>
+                <span className={f.label}>フォルダの名前</span>
+                <input className={f.input} value={newFolderName} maxLength={100} onChange={(e) => setNewFolderName(e.target.value)} />
+              </label>
+            )}
+            <p className={f.hint}>
+              登録する曲と登録済みの曲が、この一覧の順番でフォルダに入ります。フォルダを削除しても曲は残ります。
+            </p>
+          </div>
           {matching ? (
             <div className={s.progress} role="status" aria-live="polite">
               <span>
@@ -347,8 +427,8 @@ export function SongImportPage() {
           >
             やり直す
           </button>
-          <button type="button" className={f.primary} onClick={register} disabled={!count || saving}>
-            {saving ? '登録しています…' : `${count}曲を登録`}
+          <button type="button" className={f.primary} onClick={register} disabled={!members.length || allInFolder || saving}>
+            {saving ? '登録しています…' : count ? `${count}曲を登録` : allInFolder ? 'すべてフォルダに入っています' : 'フォルダにまとめる'}
           </button>
         </div>
       </div>
@@ -361,7 +441,9 @@ export function SongImportPage() {
       <PageHeader title="曲をまとめて登録" fallback="/songs" />
       <div className={s.page}>
         <h1 className={s.title}>曲をまとめて登録</h1>
-        <p className={s.lead}>プレイリストの曲を、思い出とは別に曲だけ登録します。登録済みの曲は自動でスキップします。</p>
+        <p className={s.lead}>
+          プレイリストの曲を、思い出とは別に曲だけ登録します。読み込んだ曲はプレイリストと同じ順番でフォルダにまとまります。登録済みの曲は二重に登録せず、フォルダにだけ入れます。
+        </p>
         <div className={f.segmented} role="tablist" style={{ margin: '14px 0 18px' }}>
           <button type="button" role="tab" aria-pressed={source === 'youtube'} onClick={() => setSource('youtube')}>
             YouTube
