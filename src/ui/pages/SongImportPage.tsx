@@ -8,8 +8,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { db } from '../../db/db'
 import { addMusicBulk, type MusicInput } from '../../db/repo'
-import { entryKey, type ImportEntry, type LineOrder, parseSongList, parseYouTubeVideo, dedupeEntries, pickBest, type MatchQuality } from '../../domain/songImport'
-import { candidateToMusicInput, itunesProvider, type SongCandidate, SongSearchError } from '../../services/songSearch'
+import { entryKey, type ImportEntry, type LineOrder, parseSongList, parseYouTubeVideo, dedupeEntries, type MatchQuality } from '../../domain/songImport'
+import { type ArtistCache, type MatchDeps, matchEntry, type MatchOutcome } from '../../services/songMatch'
+import {
+  candidateToMusicInput,
+  itunesProvider,
+  searchItunesArtists,
+  searchItunesSongTitles,
+  type SongCandidate,
+  SongSearchError,
+} from '../../services/songSearch'
 import { extractPlaylistId, fetchPlaylist, YouTubeError } from '../../services/youtube'
 import { useFeedback } from '../components/Feedback'
 import { Artwork } from '../components/Media'
@@ -21,6 +29,12 @@ import f from '../styles/forms.module.css'
 import s from './SongImportPage.module.css'
 
 type Status = 'existing' | 'waiting' | 'searching' | MatchQuality | 'skipped' | 'error'
+
+const MATCH_DEPS: MatchDeps = {
+  searchSongs: (term, signal) => itunesProvider.search(term, signal),
+  searchArtists: searchItunesArtists,
+  searchSongTitles: searchItunesSongTitles,
+}
 
 interface Row {
   entry: ImportEntry
@@ -70,6 +84,8 @@ export function SongImportPage() {
   const [listTitle, setListTitle] = useState('')
   const [rows, setRows] = useState<Row[] | null>(null)
   const [matching, setMatching] = useState(false)
+  /** 照合にかかった時間の実測（残り時間の目安に使う。英語・ローマ字の曲は問い合わせが増えるため） */
+  const [pace, setPace] = useState<{ ms: number; count: number }>({ ms: 0, count: 0 })
   const [saving, setSaving] = useState(false)
   const controller = useRef<AbortController | null>(null)
 
@@ -93,17 +109,18 @@ export function SongImportPage() {
     const c = new AbortController()
     controller.current = c
     setMatching(true)
+    // 英語・ローマ字のアーティスト名の調べた結果は、この照合のあいだ使い回す
+    const artistCache: ArtistCache = new Map()
     for (const row of list) {
       if (c.signal.aborted) break
       if (row.status !== 'waiting') continue
       update(row.entry.key, { status: 'searching' })
-      const term = `${row.entry.title} ${row.entry.artist}`.trim()
-      let results: SongCandidate[] = []
+      const startedAt = Date.now()
+      let result: MatchOutcome | null = null
       let failed = false
       for (let attempt = 0; attempt < 2 && !c.signal.aborted; attempt++) {
         try {
-          results = await itunesProvider.search(term, c.signal)
-          if (!results.length && row.entry.artist) results = await itunesProvider.search(row.entry.title, c.signal)
+          result = await matchEntry(row.entry, MATCH_DEPS, artistCache, c.signal)
           failed = false
           break
         } catch (e) {
@@ -118,13 +135,13 @@ export function SongImportPage() {
         update(row.entry.key, { status: 'skipped', choice: -1 })
         break
       }
-      if (failed) {
+      if (failed || !result) {
         update(row.entry.key, { status: 'error', choice: -1 })
         continue
       }
-      const { best, quality, swapped } = pickBest(row.entry, results)
-      const others = results.filter((r) => r !== best).slice(0, 4)
-      const candidates = best ? [best, ...others] : results.slice(0, 5)
+      const elapsed = Date.now() - startedAt
+      setPace((p) => ({ ms: p.ms + elapsed, count: p.count + 1 }))
+      const { best, quality, swapped, candidates } = result
       // 曲名とアーティストを逆に読み取っていたときは、表示と「照合しない」場合の登録内容も直す
       const entry = swapped ? { ...row.entry, title: row.entry.artist, artist: row.entry.title } : row.entry
       if (best && existingTracks.has(best.trackId)) {
@@ -153,6 +170,7 @@ export function SongImportPage() {
     })
     setListTitle(title)
     setRows(list)
+    setPace({ ms: 0, count: 0 })
     void runMatching(list)
   }
 
@@ -246,7 +264,7 @@ export function SongImportPage() {
             <div className={s.progress} role="status" aria-live="polite">
               <span>
                 照合中 {done} / {rows.length}
-                {remaining > 0 && `（残り約${Math.max(1, Math.ceil((remaining * 3.2) / 60))}分）`}
+                {remaining > 0 && `（残り約${Math.max(1, Math.ceil((remaining * (pace.count >= 3 ? pace.ms / pace.count / 1000 : 3.2)) / 60))}分）`}
               </span>
               <button type="button" className={`${f.ghost} ${f.small}`} onClick={stopMatching}>
                 照合を止める

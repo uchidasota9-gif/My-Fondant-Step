@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { artworkAt, buildSearchUrl, isAppleMusicHost, parseItunesResponse, safeUrl } from './songSearch'
+import { artworkAt, buildSearchUrl, isAppleMusicHost, parseArtistResponse, parseItunesResponse, safeUrl } from './songSearch'
 
 describe('iTunes の検索結果', () => {
   it('曲だけを取り出し、URL を検証する', () => {
@@ -21,9 +21,23 @@ describe('iTunes の検索結果', () => {
       ],
     })
     expect(result.map((r) => r.trackId)).toEqual([1, 3])
+    expect(result[0].artistId).toBeNull()
     expect(result[0].album).toBe('インディゴ地平線')
     expect(result[1].artworkUrl).toBeNull()
     expect(result[1].trackViewUrl).toBeNull()
+  })
+
+  it('アーティスト ID を取り出す。アーティスト検索の結果も読み取れる', () => {
+    expect(parseItunesResponse({ results: [{ kind: 'song', trackId: 1, artistId: 1165017710, trackName: 'a', artistName: 'b' }] })[0].artistId).toBe(1165017710)
+    expect(
+      parseArtistResponse({
+        results: [
+          { wrapperType: 'artist', artistId: 1165017710, artistName: 'aimyon' },
+          { wrapperType: 'artist', artistId: 1165017710, artistName: 'aimyon' },
+          { broken: true },
+        ],
+      }),
+    ).toEqual([{ artistId: 1165017710, name: 'aimyon' }])
   })
 
   it('ジャケットのサイズを変えられる', () => {

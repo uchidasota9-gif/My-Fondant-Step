@@ -81,8 +81,12 @@ export const MOCK_TRACKS = [
   {
     kind: 'song',
     trackId: 1440747285,
+    artistId: 74456960,
     trackName: 'チェリー',
     artistName: 'スピッツ',
+    // iTunes が持っている英語・ローマ字の別名（本物の API は検索でこれにも一致する）
+    trackAlias: 'Cherry',
+    artistAlias: 'Spitz',
     collectionName: 'インディゴ地平線',
     artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/test/100x100bb.jpg',
     trackViewUrl: 'https://music.apple.com/jp/album/x?i=1440747285',
@@ -91,8 +95,11 @@ export const MOCK_TRACKS = [
   {
     kind: 'song',
     trackId: 1451577752,
+    artistId: 377128826,
     trackName: '高嶺の花子さん',
     artistName: 'back number',
+    trackAlias: 'Takane no Hanako-san',
+    artistAlias: 'back number',
     collectionName: 'アンコール',
     artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/test2/100x100bb.jpg',
     trackViewUrl: 'https://music.apple.com/jp/album/y?i=1451577752',
@@ -110,7 +117,17 @@ export async function mockItunes(page: Page, mode: 'ok' | 'fail' = 'ok') {
       return route.fulfill({ status: 301, headers: { location: `musics://${url.host}${url.pathname}${url.search}` } })
     }
     const term = url.searchParams.get('term') ?? ''
-    const results = MOCK_TRACKS.filter((t) => `${t.trackName} ${t.artistName}`.includes(term) || term === '*')
+    // 本物と同じく、検索語のすべての語がどこかの欄（別名を含む）に含まれるものを返す
+    const words = term.toLowerCase().split(/\s+/).filter(Boolean)
+    const matches = (fields: string[]) => term === '*' || words.every((w) => fields.some((f) => f.toLowerCase().includes(w)))
+    let results: object[]
+    if (url.searchParams.get('entity') === 'musicArtist') {
+      results = MOCK_TRACKS.filter((t) => matches([t.artistAlias])).map((t) => ({ wrapperType: 'artist', artistId: t.artistId, artistName: t.artistAlias }))
+    } else if (url.searchParams.get('attribute') === 'songTerm') {
+      results = MOCK_TRACKS.filter((t) => matches([t.trackName, t.trackAlias]))
+    } else {
+      results = MOCK_TRACKS.filter((t) => matches([t.trackName, t.artistName, t.trackAlias, t.artistAlias]))
+    }
     await route.fulfill({
       status: 200,
       headers: { 'content-type': 'text/javascript; charset=utf-8', 'access-control-allow-origin': '*' },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isRoughReleaseDate, releaseDatePoint, releaseDay } from './releaseDate'
-import { cleanChannel, cleanTitle, isVariant, parseSongList, parseYouTubeVideo, pickBest } from './songImport'
+import { baseTitle, cleanChannel, cleanTitle, isLatinOnly, isVariant, parseSongList, parseYouTubeVideo, pickBest, sameArtistName } from './songImport'
 
 describe('曲名の一覧の解析', () => {
   it('「曲名 / アーティスト」など様々な区切りを読み取り、番号・再生時間・空行を無視する', () => {
@@ -163,5 +163,40 @@ describe('リリース日', () => {
     expect(releaseDatePoint('1996-04-10')).toEqual({ p: 'day', y: 1996, m: 4, d: 10 })
     expect(releaseDatePoint('')).toBeNull()
     expect(releaseDatePoint('not a date')).toBeNull()
+  })
+})
+
+describe('英語・ローマ字表記', () => {
+  it('アーティスト名の比較（大文字小文字・語順の違いは同じ、別人は違う）', () => {
+    expect(sameArtistName('Aimyon', 'aimyon')).toBe(true)
+    expect(sameArtistName('Official HIGE DANdism', 'OFFICIAL HIGE DANDISM')).toBe(true)
+    expect(sameArtistName('Hitoto Yo', 'Yo Hitoto')).toBe(true)
+    expect(sameArtistName('Kenshi Yonezu 米津玄師', 'Kenshi Yonezu')).toBe(true)
+    expect(sameArtistName('Aimyon', 'Kazutoshi Sakurai')).toBe(false)
+    expect(sameArtistName('', 'aimyon')).toBe(false)
+  })
+  it('飾りを除いた曲名', () => {
+    expect(baseTitle('怪獣の花唄 - replica -')).toBe('怪獣の花唄')
+    expect(baseTitle('白日 (King Gnu Dome Tour THE GREATEST UNKNOWN at TOKYO DOME)')).toBe('白日')
+    expect(baseTitle('First Love - From THE FIRST TAKE')).toBe('First Love')
+    expect(baseTitle('マリーゴールド')).toBe('マリーゴールド')
+    expect(baseTitle('(タイトルが括弧だけ)')).toBe('(タイトルが括弧だけ)')
+  })
+  it('英語・ローマ字だけの曲名か', () => {
+    expect(isLatinOnly('Yoru ni Kakeru')).toBe(true)
+    expect(isLatinOnly('Lemon')).toBe(true)
+    expect(isLatinOnly('夜に駆ける')).toBe(false)
+    expect(isLatinOnly('Pretender (ﾌﾟﾘﾃﾝﾀﾞｰ)')).toBe(false)
+    expect(isLatinOnly('1234')).toBe(false)
+  })
+  it('iTunes で確かめられた手がかりがあれば、文字が違っても一致とみなす', () => {
+    const c = [{ trackId: 1, artistId: 10, title: 'マリーゴールド', artist: 'あいみょん' }]
+    expect(pickBest({ title: 'Marigold', artist: 'Aimyon' }, c).quality).toBe('none')
+    expect(pickBest({ title: 'Marigold', artist: 'Aimyon' }, c, { artistIds: new Set([10]), titleTrackIds: new Set([1]) })).toMatchObject({
+      best: { trackId: 1 },
+      quality: 'good',
+    })
+    // アーティストだけ確かめられた場合、曲名が合わなければ選ばない
+    expect(pickBest({ title: 'Marigold', artist: 'Aimyon' }, c, { artistIds: new Set([10]) }).best).toBeNull()
   })
 })

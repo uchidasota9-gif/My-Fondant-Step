@@ -144,9 +144,59 @@ function similarity(a: string, b: string): number {
 }
 
 export interface CandidateLike {
+  trackId?: number
+  artistId?: number | null
   title: string
   artist: string
   releaseDate?: string | null
+}
+
+/** 照合の手がかり（iTunes 側で確かめられたこと） */
+export interface MatchHints {
+  /** 元のアーティスト名と同じアーティストだと確かめられた iTunes のアーティスト ID */
+  artistIds?: ReadonlySet<number>
+  /** 元の曲名（英語・ローマ字）で曲名を検索して見つかった曲の ID */
+  titleTrackIds?: ReadonlySet<number>
+}
+
+const JAPANESE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f]/
+
+/** 英字を含むか（英語・ローマ字表記の可能性がある） */
+export function hasLatin(s: string): boolean {
+  return /[a-z]/i.test(s)
+}
+
+/** 英語・ローマ字だけで書かれているか（かな・漢字を含まない） */
+export function isLatinOnly(s: string): boolean {
+  return hasLatin(s) && !JAPANESE.test(s)
+}
+
+function tokens(s: string): string {
+  return normalizeText(s)
+    .split(/[\s,、&＆/／・･]+/)
+    .filter(Boolean)
+    .sort()
+    .join(' ')
+}
+
+/** アーティスト名が同じか（大文字小文字・語順の違い「Hitoto Yo」「Yo Hitoto」も同じとみなす） */
+export function sameArtistName(a: string, b: string): boolean {
+  if (!a.trim() || !b.trim()) return false
+  return tokens(a) === tokens(b) || similarity(matchKey(a), matchKey(b)) >= 0.8
+}
+
+/** 飾りを除いた曲名（「怪獣の花唄 - replica -」→「怪獣の花唄」、「白日 (Live …)」→「白日」） */
+export function baseTitle(s: string): string {
+  const base = s
+    .replace(/[\s　]*[([（【〔［][^)\]）】〕］]*[)\]）】〕］]/g, '')
+    .replace(/\s+[-–—]\s.*$/, '')
+    .trim()
+  return base || s.trim()
+}
+
+/** 曲名が文字の上で一致するか（括弧の飾りや表記の揺れは無視） */
+export function sameTitle(a: string, b: string): boolean {
+  return similarity(matchKey(a), matchKey(b)) > 0
 }
 
 export type MatchQuality = 'good' | 'uncertain' | 'none'
@@ -191,10 +241,13 @@ function releasedEarlier(a: string | null | undefined, b: string | null | undefi
  * - 括弧も含めて曲名が完全に一致する候補を少し優先する（「(feat. …)」などの版より元の曲）
  * - 同じ点数なら、最も早くリリースされたもの（リリース日を思い出の日付に使えるように）。同じ日なら検索順
  * - 曲名とアーティストが逆に読み取られていても、両方が一致すれば見つける（swapped）
+ * - 英語・ローマ字表記（「Aimyon」「Marigold」）は文字では比べられないため、iTunes 側で
+ *   確かめられた手がかり（hints）があれば一致とみなす
  */
 export function pickBest<C extends CandidateLike>(
   entry: { title: string; artist: string; source?: string },
   candidates: C[],
+  hints: MatchHints = {},
 ): { best: C | null; quality: MatchQuality; swapped: boolean } {
   let best: C | null = null
   let bestScore = 0
@@ -206,9 +259,11 @@ export function pickBest<C extends CandidateLike>(
     for (const sw of orientations) {
       const title = sw ? entry.artist : entry.title
       const artist = sw ? entry.title : entry.artist
-      const t = similarity(matchKey(title), matchKey(c.title))
+      let t = similarity(matchKey(title), matchKey(c.title))
+      if (t === 0 && !sw && c.trackId !== undefined && hints.titleTrackIds?.has(c.trackId)) t = 1
       if (t === 0) continue
-      const a = artist ? similarity(matchKey(artist), matchKey(c.artist)) : 0.5
+      let a = artist ? similarity(matchKey(artist), matchKey(c.artist)) : 0.5
+      if (!sw && c.artistId != null && hints.artistIds?.has(c.artistId)) a = 1
       if (sw && a < 0.8) continue
       const exact = normalizeText(title) === normalizeText(c.title) ? 0.2 : 0
       const score = t * 2 + a + exact - (isVariant(c.title, original) ? 1.5 : 0) - (sw ? 0.1 : 0)

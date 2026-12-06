@@ -93,6 +93,44 @@ test('YouTube のプレイリスト URL から読み込める（API キーは端
   await expect(page.getByText(/API キー：設定済み（…cdef）/)).toBeVisible()
 })
 
+test('英語・ローマ字表記の曲（YouTube Music の「Spitz - Topic」など）も、iTunes の別名で確かめて照合できる', async ({ page }) => {
+  test.setTimeout(120_000)
+  await mockItunes(page)
+  await page.route('https://www.googleapis.com/youtube/v3/**', async (route) => {
+    const url = new URL(route.request().url())
+    const headers = { 'content-type': 'application/json', 'access-control-allow-origin': '*' }
+    if (url.pathname.endsWith('/playlists')) return route.fulfill({ headers, body: JSON.stringify({ items: [{ snippet: { title: 'English names' } }] }) })
+    return route.fulfill({
+      headers,
+      body: JSON.stringify({
+        items: [
+          { snippet: { title: 'Cherry', videoOwnerChannelTitle: 'Spitz - Topic', resourceId: { videoId: 'a' } } },
+          { snippet: { title: 'Takane no Hanako-san', videoOwnerChannelTitle: 'back number - Topic', resourceId: { videoId: 'b' } } },
+          { snippet: { title: 'Sakura', videoOwnerChannelTitle: 'Spitz - Topic', resourceId: { videoId: 'c' } } },
+        ],
+      }),
+    })
+  })
+  await page.goto('#/songs/import')
+  await page.getByLabel('YouTube Data API キー').fill('AIzaTEST-key-0123456789abcdef')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await page.getByPlaceholder('https://music.youtube.com/playlist?list=…').fill('https://music.youtube.com/playlist?list=PLabcdefghijk123')
+  await page.getByRole('button', { name: '読み込む' }).click()
+  await expect(page.getByText('照合が終わりました')).toBeVisible({ timeout: 90_000 })
+  const rows = page.locator('li[data-status]')
+  await expect(rows.nth(0)).toContainText('照合済み')
+  await expect(rows.nth(0)).toContainText('インディゴ地平線')
+  await expect(rows.nth(1)).toContainText('照合済み')
+  await expect(rows.nth(1)).toContainText('アンコール')
+  // そのアーティストにない曲名は、無関係な曲を選ばない
+  await expect(rows.nth(2)).toContainText('見つからない')
+  await page.getByRole('button', { name: '3曲を登録' }).click()
+  await expect(page.getByText('3曲を登録しました')).toBeVisible()
+  // 登録される名前は iTunes の日本語表記
+  await expect(page.getByRole('link', { name: /チェリー/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /高嶺の花子さん/ })).toBeVisible()
+})
+
 test('思い出の日付・聴き始めた日に、曲のリリース日を一旦入れられる（保存するまで確定しない）', async ({ page }) => {
   await mockItunes(page)
   await page.goto('#/memory/new')

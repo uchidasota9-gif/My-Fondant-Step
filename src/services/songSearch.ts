@@ -9,6 +9,8 @@ import type { MusicInput } from '../db/repo'
 
 export interface SongCandidate {
   trackId: number
+  /** iTunes のアーティスト ID（英語表記と日本語表記が同じアーティストかの確認に使う） */
+  artistId?: number | null
   title: string
   artist: string
   album: string
@@ -39,6 +41,7 @@ const MIN_INTERVAL_MS = 3000
 const trackSchema = z.object({
   kind: z.optional(z.string()),
   trackId: z.int(),
+  artistId: z.optional(z.int()),
   trackName: z.string(),
   artistName: z.string(),
   collectionName: z.optional(z.string()),
@@ -92,6 +95,7 @@ export function parseItunesResponse(json: unknown): SongCandidate[] {
     seen.add(t.data.trackId)
     result.push({
       trackId: t.data.trackId,
+      artistId: t.data.artistId ?? null,
       title: t.data.trackName.slice(0, 300),
       artist: t.data.artistName.slice(0, 300),
       album: (t.data.collectionName ?? '').slice(0, 300),
@@ -109,9 +113,38 @@ export function parseItunesResponse(json: unknown): SongCandidate[] {
  * ミュージックアプリ用の `musics://` へ転送され（301）、ブラウザでは検索できなくなる。
  * `entity=song` だけで曲に絞り込めるので、`media` は指定しない。
  */
+function songSearchParams(term: string): Record<string, string> {
+  return { term: term.trim(), country: 'JP', entity: 'song', limit: '25', lang: 'ja_jp' }
+}
+
 export function buildSearchUrl(term: string): string {
-  const params = new URLSearchParams({ term: term.trim(), country: 'JP', entity: 'song', limit: '25', lang: 'ja_jp' })
-  return `${ENDPOINT}?${params}`
+  return `${ENDPOINT}?${new URLSearchParams(songSearchParams(term))}`
+}
+
+/** Apple の回数制限に合わせて間隔を空け、エラーを日本語の説明に直して JSON を返す */
+async function requestItunes(params: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new SongSearchError('offline', 'オフラインのため検索できません。手入力で登録できます')
+  }
+  await wait(lastRequestAt + MIN_INTERVAL_MS - Date.now(), signal)
+  lastRequestAt = Date.now()
+  let res: Response
+  try {
+    res = await fetch(`${ENDPOINT}?${new URLSearchParams(params)}`, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e
+    throw new SongSearchError('failed', '曲検索サービスに接続できませんでした。時間をおいて試すか、手入力で登録してください')
+  }
+  if (res.status === 403 || res.status === 429) {
+    lastRequestAt = Date.now() + 30_000
+    throw new SongSearchError('rateLimited', '検索が混み合っています。30秒ほど待ってからもう一度お試しください')
+  }
+  if (!res.ok) throw new SongSearchError('failed', `曲検索に失敗しました（${res.status}）。手入力でも登録できます`)
+  try {
+    return await res.json()
+  } catch {
+    throw new SongSearchError('failed', '検索結果を読み取れませんでした')
+  }
 }
 
 export const itunesProvider: SongSearchProvider = {
@@ -119,31 +152,53 @@ export const itunesProvider: SongSearchProvider = {
   async search(term, signal) {
     const q = term.trim()
     if (!q) return []
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      throw new SongSearchError('offline', 'オフラインのため検索できません。手入力で登録できます')
-    }
-    await wait(lastRequestAt + MIN_INTERVAL_MS - Date.now(), signal)
-    lastRequestAt = Date.now()
-    let res: Response
-    try {
-      res = await fetch(buildSearchUrl(q), { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
-    } catch (e) {
-      if ((e as Error).name === 'AbortError') throw e
-      throw new SongSearchError('failed', '曲検索サービスに接続できませんでした。時間をおいて試すか、手入力で登録してください')
-    }
-    if (res.status === 403 || res.status === 429) {
-      lastRequestAt = Date.now() + 30_000
-      throw new SongSearchError('rateLimited', '検索が混み合っています。30秒ほど待ってからもう一度お試しください')
-    }
-    if (!res.ok) throw new SongSearchError('failed', `曲検索に失敗しました（${res.status}）。手入力でも登録できます`)
-    let json: unknown
-    try {
-      json = await res.json()
-    } catch {
-      throw new SongSearchError('failed', '検索結果を読み取れませんでした')
-    }
-    return parseItunesResponse(json)
+    return parseItunesResponse(await requestItunes(songSearchParams(q), signal))
   },
+}
+
+export interface ArtistHit {
+  artistId: number
+  name: string
+}
+
+const artistSchema = z.object({ artistId: z.int(), artistName: z.string() })
+
+export function parseArtistResponse(json: unknown): ArtistHit[] {
+  const parsed = responseSchema.safeParse(json)
+  if (!parsed.success) throw new SongSearchError('failed', '検索結果を読み取れませんでした')
+  const seen = new Set<number>()
+  const result: ArtistHit[] = []
+  for (const raw of parsed.data.results) {
+    const a = artistSchema.safeParse(raw)
+    if (!a.success || seen.has(a.data.artistId)) continue
+    seen.add(a.data.artistId)
+    result.push({ artistId: a.data.artistId, name: a.data.artistName.slice(0, 300) })
+  }
+  return result
+}
+
+/**
+ * アーティストを名前で検索する。iTunes は英語・ローマ字の別名でも見つける
+ * （例：「Kenshi Yonezu」→ 米津玄師 と同じアーティスト ID）。
+ */
+export async function searchItunesArtists(term: string, signal?: AbortSignal): Promise<ArtistHit[]> {
+  const q = term.trim()
+  if (!q) return []
+  return parseArtistResponse(
+    await requestItunes({ term: q, country: 'JP', entity: 'musicArtist', limit: '10', lang: 'ja_jp' }, signal),
+  )
+}
+
+/**
+ * 曲名の欄だけを対象に検索する（最大200件）。iTunes は曲名の英語・ローマ字の別名でも見つける
+ * （例：「Hakujitsu」→ 白日）。アーティスト ID で絞り込んで、ローマ字の曲名を確かめるのに使う。
+ */
+export async function searchItunesSongTitles(term: string, signal?: AbortSignal): Promise<SongCandidate[]> {
+  const q = term.trim()
+  if (!q) return []
+  return parseItunesResponse(
+    await requestItunes({ term: q, country: 'JP', entity: 'song', attribute: 'songTerm', limit: '200', lang: 'ja_jp' }, signal),
+  )
 }
 
 export function candidateToMusicInput(c: SongCandidate): MusicInput {
