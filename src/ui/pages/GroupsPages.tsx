@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { db } from '../../db/db'
-import { addGroupMembers, deleteGroup, discardDraft, getDraft, removeGroupMember, saveDraft, saveGroup } from '../../db/repo'
+import { addGroupMembers, deleteGroup, discardDraft, getDraft, removeGroupMember, saveGroup } from '../../db/repo'
 import { formatFuzzyDate, type FuzzyDate, validateFuzzyDate } from '../../domain/fuzzyDate'
 import type { FrameMode } from '../../domain/types'
 import { useFeedback } from '../components/Feedback'
@@ -13,6 +13,7 @@ import { MemoryListItem } from '../components/MemoryListItem'
 import { PageHeader } from '../components/PageHeader'
 import { MemoryPicker } from '../components/Pickers'
 import { PhotoEditor } from '../components/Photos'
+import { useDraftAutosave } from '../hooks/draft'
 import { useArchive } from '../state/archive'
 import f from '../styles/forms.module.css'
 import d from './DetailPage.module.css'
@@ -210,8 +211,6 @@ export function GroupEditPage() {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const initialized = useRef(false)
-  const finishing = useRef(false)
-  const draftTimer = useRef<number | undefined>(undefined)
   const group = id ? archive?.groupById.get(id) : undefined
 
   useEffect(() => {
@@ -231,18 +230,8 @@ export function GroupEditPage() {
     })
   }, [archive, id, group, draftId, toast])
 
-  useEffect(() => {
-    if (!form || !dirty || finishing.current) return
-    draftTimer.current = window.setTimeout(() => {
-      if (!finishing.current) void saveDraft(db, { id: draftId, kind: 'group', payload: form })
-    }, 400)
-    return () => window.clearTimeout(draftTimer.current)
-  }, [form, dirty, draftId])
-
-  const stopAutosave = () => {
-    finishing.current = true
-    window.clearTimeout(draftTimer.current)
-  }
+  const autosave = useDraftAutosave({ draftId, kind: 'group', value: form, dirty })
+  const stopAutosave = autosave.stop
 
   if (!archive) return <p className={e.loading}>読み込んでいます…</p>
   if (id && !group) {
@@ -273,7 +262,7 @@ export function GroupEditPage() {
       toast({ message: '保存しました' })
       navigate(`/groups/${savedId}`, { replace: true })
     } catch (err) {
-      finishing.current = false
+      autosave.resume()
       toast({ message: `保存できませんでした：${(err as Error).message}`, tone: 'error' })
     } finally {
       setSaving(false)

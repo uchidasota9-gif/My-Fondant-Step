@@ -241,3 +241,19 @@ describe('古い形式のバックアップ', () => {
     expect('situation' in m2).toBe(false)
   })
 })
+
+describe('端末ごとの秘密の設定', () => {
+  it('YouTube の API キーはバックアップに含めず、上書き復元しても手元の値が残る', async () => {
+    const source = freshDb()
+    await seedArchive(source)
+    await source.settings.put({ key: 'youtubeApiKey', value: 'SECRET-KEY' })
+    const { files } = await createBackup(source)
+    const entries = unzipSync(new Uint8Array(await files[0].arrayBuffer()))
+    expect(new TextDecoder().decode(entries['data.json'])).not.toContain('SECRET-KEY')
+
+    const target = freshDb()
+    await target.settings.put({ key: 'youtubeApiKey', value: 'MY-OWN-KEY' })
+    await restoreInto(target, files, 'replace')
+    expect((await target.settings.get('youtubeApiKey'))?.value).toBe('MY-OWN-KEY')
+  })
+})

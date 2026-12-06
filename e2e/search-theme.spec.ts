@@ -54,7 +54,7 @@ test('本番ビルド（CSP 有効）で各画面を開いてもエラーが出�
   page.on('pageerror', (e) => errors.push(e.message))
   await mockItunes(page)
   const id = await createMemory(page, { title: '確認用', date: { p: 'year', y: 2021 } })
-  for (const hash of ['./', `#/memory/${id}`, `#/memory/${id}/edit`, '#/songs', '#/groups', '#/groups/new', '#/search', '#/settings', '#/nowhere']) {
+  for (const hash of ['./', `#/memory/${id}`, `#/memory/${id}/edit`, '#/songs', '#/songs/import', '#/groups', '#/groups/new', '#/search', '#/settings', '#/nowhere']) {
     await page.goto(hash)
     await page.waitForTimeout(300)
   }

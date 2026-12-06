@@ -149,3 +149,15 @@
   line-height: 1.7;
   color: var(--graphite);
 }
+
+/* 曲のリリース日を日付欄に入れるボタン */
+.release {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.releaseLabel {
+  font-size: 12px;
+  color: var(--graphite);
+}

@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { db } from '../../db/db'
 import { deleteMusic, linkMusic, saveMusic, setOwnerPhotos, unlinkMusic } from '../../db/repo'
 import { dateInterval, formatFuzzyDate, isSingleWinter } from '../../domain/fuzzyDate'
+import { isRoughReleaseDate, releaseDatePoint, releaseDay } from '../../domain/releaseDate'
 import { normalizeText } from '../../domain/search'
 import { zoneOfKey } from '../../domain/timelineRows'
 import type { Music } from '../../domain/types'
@@ -54,12 +55,17 @@ export function SongsPage() {
     <div className={s.page}>
       <div className={s.head}>
         <h1 className={s.title}>曲</h1>
-        <button type="button" className={`${f.primary} ${f.small}`} onClick={() => setPicker(true)}>
-          <Icon name="plus" size={16} />
-          曲を登録
-        </button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <Link to="/songs/import" className={`${f.button} ${f.small}`}>
+            まとめて登録
+          </Link>
+          <button type="button" className={`${f.primary} ${f.small}`} onClick={() => setPicker(true)}>
+            <Icon name="plus" size={16} />
+            曲を登録
+          </button>
+        </div>
       </div>
-      <p className={s.lead}>曲を検索して登録し、その曲にまつわる思い出を記録できます。</p>
+      <p className={s.lead}>曲を検索して登録し、その曲にまつわる思い出を記録できます。「まとめて登録」では、プレイリストの曲を一度に登録できます。</p>
       {archive.snapshot.music.length > 0 && (
         <div className={s.controls}>
           <input className={f.input} type="search" placeholder="曲名・アーティストで絞り込む" aria-label="曲を絞り込む" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -137,7 +143,8 @@ export function SongDetailPage() {
   const linkByMemory = new Map(links.map((l) => [l.memoryId, l]))
   const memories = archive.layout.order.filter((mid) => linkByMemory.has(mid)).map((mid) => archive.memoryById.get(mid)!)
   const first = firstListened(archive, id)
-  const year = music.releaseDate ? new Date(music.releaseDate).getFullYear() : null
+  const released = releaseDatePoint(music.releaseDate)
+  const year = released ? released.y : null
 
   const remove = async () => {
     // この曲だけが関連付けられている思い出は「曲未設定」になる
@@ -339,10 +346,17 @@ function SongEditSheet({ music, onClose }: { music: Music; onClose: () => void }
   const [title, setTitle] = useState(music.title)
   const [artist, setArtist] = useState(music.artist)
   const [album, setAlbum] = useState(music.album)
+  const initialRelease = releaseDay(music.releaseDate)
+  const original = initialRelease
+    ? `${initialRelease.y}-${String(initialRelease.m).padStart(2, '0')}-${String(initialRelease.d).padStart(2, '0')}`
+    : ''
+  const [release, setRelease] = useState(original)
   const own = (archive?.photosByOwner.get(music.id) ?? []).filter((p) => p.ownerType === 'music').map((p) => p.id)
   const save = async () => {
     if (!title.trim()) return
-    await saveMusic(db, { ...music, title, artist, album }, music.id)
+    // 変更がなければ iTunes の元の値を保つ。変更・入力したら「YYYY-MM-DD」で保存する
+    const releaseDate = release === original ? music.releaseDate : release || null
+    await saveMusic(db, { ...music, title, artist, album, releaseDate }, music.id)
     toast({ message: '曲の情報を保存しました' })
     onClose()
   }
@@ -370,6 +384,15 @@ function SongEditSheet({ music, onClose }: { music: Music; onClose: () => void }
       <label className={f.field}>
         <span className={f.label}>アルバム</span>
         <input className={f.input} value={album} onChange={(e) => setAlbum(e.target.value)} />
+      </label>
+      <label className={f.field}>
+        <span className={f.label}>リリース日</span>
+        <input className={f.input} type="date" value={release} onChange={(e) => setRelease(e.target.value)} />
+        <span className={f.hint}>
+          思い出の日付や聴き始めた日を入力するとき、「リリース日で入れる」で使えます。
+          {release === original && isRoughReleaseDate(music.releaseDate) &&
+            ' Apple の情報の「1月1日」は年しかわからない仮の日付のことがあるため、日付の入力には年として入れます。正確な日付がわかれば直してください。'}
+        </span>
       </label>
       <div className={f.field}>
         <span className={f.label}>自分で設定するジャケット画像</span>

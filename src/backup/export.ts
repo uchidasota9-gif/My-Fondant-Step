@@ -7,7 +7,7 @@ import { Zip, ZipDeflate, ZipPassThrough } from 'fflate'
 import { type ArchiveDB, newId, SCHEMA_VERSION } from '../db/db'
 import type { Photo } from '../domain/types'
 import { APP_VERSION } from '../version'
-import { BACKUP_FORMAT, BACKUP_FORMAT_VERSION, type BackupData, type Manifest, photoPath, sha256Hex } from './format'
+import { BACKUP_FORMAT, BACKUP_FORMAT_VERSION, type BackupData, DEVICE_ONLY_SETTINGS, type Manifest, photoPath, sha256Hex } from './format'
 
 export const DEFAULT_PART_LIMIT = 200 * 1024 * 1024
 
@@ -55,7 +55,8 @@ export async function collectBackupData(db: ArchiveDB): Promise<BackupData> {
       memoryGroups,
       relations,
       photos: photos.filter((p): p is Photo & { ownerType: 'memory' | 'group' | 'music' } => p.ownerType !== 'draft'),
-      settings,
+      // 端末ごとの秘密の値（YouTube の API キーなど）はバックアップに含めない
+      settings: settings.filter((s) => !DEVICE_ONLY_SETTINGS.includes(s.key)),
     }
   })
 }

@@ -15,6 +15,8 @@ export interface Settings {
   lastChangeAt: string | null
   installHintDismissedAt: string | null
   backupHintDismissedAt: string | null
+  /** 曲の一斉登録で使う YouTube Data API キー（端末内のみ。バックアップに含めない） */
+  youtubeApiKey: string | null
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -24,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lastChangeAt: null,
   installHintDismissedAt: null,
   backupHintDismissedAt: null,
+  youtubeApiKey: null,
 }
 
 export function useSettings(): Settings | null {

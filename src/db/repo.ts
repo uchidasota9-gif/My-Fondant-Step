@@ -5,6 +5,7 @@
 import { allowedInterval, type FuzzyDate, normalizeFuzzyDate } from '../domain/fuzzyDate'
 import type { Grade } from '../domain/grade'
 import { keyRange } from '../domain/layout'
+import { entryKey } from '../domain/songImport'
 import type { PlacementUpdate } from '../domain/reorder'
 import type {
   ArchiveSnapshot,
@@ -282,6 +283,48 @@ export async function saveMusic(db: ArchiveDB, input: MusicInput, id?: string): 
     await markChanged(db)
   })
   return musicId
+}
+
+/**
+ * 曲をまとめて登録する（一斉登録用。1つのトランザクションで行う）。
+ * 同じ iTunes の曲、または曲名とアーティストが同じ曲がすでにあれば登録しない。
+ */
+export async function addMusicBulk(db: ArchiveDB, inputs: MusicInput[]): Promise<{ added: number; skipped: number }> {
+  let added = 0
+  let skipped = 0
+  await db.transaction('rw', [db.music, db.settings], async () => {
+    const existing = await db.music.toArray()
+    const tracks = new Set(existing.map((m) => m.itunesTrackId).filter((t) => t !== null))
+    const signatures = new Set(existing.map((m) => entryKey(m.title, m.artist)))
+    const now = nowIso()
+    const rows: Music[] = []
+    for (const input of inputs) {
+      const sig = entryKey(input.title, input.artist)
+      if (!input.title.trim() || (input.itunesTrackId !== null && tracks.has(input.itunesTrackId)) || signatures.has(sig)) {
+        skipped++
+        continue
+      }
+      if (input.itunesTrackId !== null) tracks.add(input.itunesTrackId)
+      signatures.add(sig)
+      rows.push({
+        id: newId(),
+        title: input.title.trim(),
+        artist: input.artist.trim(),
+        album: input.album.trim(),
+        source: input.source,
+        itunesTrackId: input.itunesTrackId,
+        artworkUrl: input.artworkUrl,
+        trackViewUrl: input.trackViewUrl,
+        releaseDate: input.releaseDate,
+        createdAt: now,
+        updatedAt: now,
+      })
+    }
+    await db.music.bulkAdd(rows)
+    added = rows.length
+    if (added) await markChanged(db)
+  })
+  return { added, skipped }
 }
 
 /** 検索結果から曲を登録する。同じ iTunes の曲がすでにあればそれを使う。 */

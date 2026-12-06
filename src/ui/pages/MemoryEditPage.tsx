@@ -7,11 +7,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { db } from '../../db/db'
-import { discardDraft, getDraft, type MemoryInput, saveDraft, saveGroup, saveMemory } from '../../db/repo'
+import { discardDraft, getDraft, type MemoryInput, saveGroup, saveMemory } from '../../db/repo'
 import { formatFuzzyDate, type FuzzyDate, validateFuzzyDate } from '../../domain/fuzzyDate'
 import type { Grade } from '../../domain/grade'
 import { relationsBrokenByDateChange } from '../../domain/layout'
 import { mergeSituationIntoBody } from '../../domain/migrations'
+import { releaseDatePoint } from '../../domain/releaseDate'
 import { normalizeText } from '../../domain/search'
 import type { Memory } from '../../domain/types'
 import { useFeedback } from '../components/Feedback'
@@ -21,6 +22,7 @@ import { GradePicker, TagInput } from '../components/Inputs'
 import { Artwork } from '../components/Media'
 import { PageHeader } from '../components/PageHeader'
 import { PhotoEditor } from '../components/Photos'
+import { useDraftAutosave } from '../hooks/draft'
 import { SongPicker } from '../components/SongPicker'
 import { type Archive, useArchive } from '../state/archive'
 import { requestPersist } from '../state/persist'
@@ -91,9 +93,6 @@ export function MemoryEditPage() {
   const [openListen, setOpenListen] = useState<string | null>(null)
   const [newGroup, setNewGroup] = useState('')
   const initialized = useRef(false)
-  /** 保存・破棄の処理中は下書きの自動保存を止める（保存後に下書きが復活しないように） */
-  const finishing = useRef(false)
-  const draftTimer = useRef<number | undefined>(undefined)
   const memory = id ? archive?.memoryById.get(id) : undefined
 
   // 初期化：下書きがあれば「続きから／破棄」を選んでもらう
@@ -107,22 +106,15 @@ export function MemoryEditPage() {
     })
   }, [archive, id, memory, draftId, presetMusic])
 
-  // 下書きの自動保存
-  useEffect(() => {
-    if (!form || !dirty || finishing.current) return
-    draftTimer.current = window.setTimeout(() => {
-      if (finishing.current) return
-      saveDraft(db, { id: draftId, kind: 'memory', payload: form }).catch(() =>
-        toast({ message: '下書きを保存できませんでした。端末の空き容量を確認してください', tone: 'error' }),
-      )
-    }, 400)
-    return () => window.clearTimeout(draftTimer.current)
-  }, [form, dirty, draftId, toast])
-
-  const stopAutosave = () => {
-    finishing.current = true
-    window.clearTimeout(draftTimer.current)
-  }
+  // 下書きの自動保存（画面を離れるときは待たずに保存）
+  const autosave = useDraftAutosave({
+    draftId,
+    kind: 'memory',
+    value: form,
+    dirty,
+    onError: () => toast({ message: '下書きを保存できませんでした。端末の空き容量を確認してください', tone: 'error' }),
+  })
+  const stopAutosave = autosave.stop
 
   const suggestions = useMemo(() => {
     const aff = new Map<string, string>()
@@ -208,6 +200,11 @@ export function MemoryEditPage() {
     setForm((cur) => (cur ? { ...cur, ...patch } : cur))
     setDirty(true)
   }
+  const releaseOptions = form.songs.flatMap((song) => {
+    const music = archive.musicById.get(song.musicId)
+    const point = releaseDatePoint(music?.releaseDate)
+    return music && point ? [{ musicId: music.id, title: music.title, point }] : []
+  })
   const updateSong = (musicId: string, patch: Partial<FormState['songs'][number]>) =>
     update({ songs: form.songs.map((x) => (x.musicId === musicId ? { ...x, ...patch } : x)) })
   const moveSong = (index: number, delta: number) => {
@@ -274,7 +271,7 @@ export function MemoryEditPage() {
       })
       navigate(`/memory/${result.id}`, { replace: true })
     } catch (err) {
-      finishing.current = false
+      autosave.resume()
       toast({ message: `保存できませんでした：${(err as Error).message}`, tone: 'error' })
     } finally {
       setSaving(false)
@@ -344,6 +341,27 @@ export function MemoryEditPage() {
             日付・時期 <span className={f.required}>必須</span>
           </span>
           <FuzzyDateInput value={form.date} onChange={(date) => update({ date })} />
+          {/* 曲のリリース日を入力欄に入れるだけ（確定は「保存」を押したとき） */}
+          {releaseOptions.length > 0 && (
+            <div className={s.release}>
+              <span className={s.releaseLabel}>リリース日で入れる</span>
+              <div className={f.chips}>
+                {releaseOptions.map((o) => (
+                  <button
+                    key={o.musicId}
+                    type="button"
+                    className={f.chip}
+                    onClick={() => {
+                      update({ date: { start: o.point } })
+                      toast({ message: `「${o.title}」のリリース日を入れました。確認・修正してから保存してください` })
+                    }}
+                  >
+                    {o.title}（{formatFuzzyDate({ start: o.point })}）
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <section className={f.section} data-error={errors.songs ? '' : undefined}>
@@ -399,6 +417,19 @@ export function MemoryEditPage() {
                           label="聴き始めた日"
                         />
                         <div className={f.row} style={{ marginTop: 6 }}>
+                          {releaseDatePoint(music?.releaseDate) && (
+                            <button
+                              type="button"
+                              className={`${f.button} ${f.small}`}
+                              style={{ flex: 'none' }}
+                              onClick={() => {
+                                updateSong(song.musicId, { listenedFrom: { start: releaseDatePoint(music?.releaseDate)! } })
+                                toast({ message: 'リリース日を入れました。確認・修正してから保存してください' })
+                              }}
+                            >
+                              リリース日を入れる
+                            </button>
+                          )}
                           <button
                             type="button"
                             className={`${f.ghost} ${f.small}`}

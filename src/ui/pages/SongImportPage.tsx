@@ -1,0 +1,418 @@
+/**
+ * 曲の一斉登録。
+ * 1. YouTube のプレイリスト URL、または曲名の一覧から曲を読み込む
+ * 2. 1曲ずつ iTunes で照合し、候補を確認する（見つからない曲は曲名・アーティストだけで登録）
+ * 3. まとめて登録する（登録済みの曲はスキップ）
+ */
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
+import { db } from '../../db/db'
+import { addMusicBulk, type MusicInput } from '../../db/repo'
+import { entryKey, type ImportEntry, type LineOrder, parseSongList, parseYouTubeVideo, dedupeEntries, pickBest, type MatchQuality } from '../../domain/songImport'
+import { candidateToMusicInput, itunesProvider, type SongCandidate, SongSearchError } from '../../services/songSearch'
+import { extractPlaylistId, fetchPlaylist, YouTubeError } from '../../services/youtube'
+import { useFeedback } from '../components/Feedback'
+import { Artwork } from '../components/Media'
+import { PageHeader } from '../components/PageHeader'
+import { YouTubeKeyEditor } from '../components/YouTubeKeyEditor'
+import { useArchive } from '../state/archive'
+import { useSettings } from '../state/settings'
+import f from '../styles/forms.module.css'
+import s from './SongImportPage.module.css'
+
+type Status = 'existing' | 'waiting' | 'searching' | MatchQuality | 'skipped' | 'error'
+
+interface Row {
+  entry: ImportEntry
+  status: Status
+  candidates: SongCandidate[]
+  /** 選んだ候補の番号。-1 は照合しない（曲名・アーティストで登録） */
+  choice: number
+  include: boolean
+}
+
+const STATUS_LABEL: Record<Status, string> = {
+  existing: '登録済み',
+  waiting: '照合待ち',
+  searching: '照合中…',
+  good: '照合済み',
+  uncertain: '要確認',
+  none: '見つからない',
+  skipped: '照合しない',
+  error: '照合できず',
+}
+
+function asMusic(c: SongCandidate): MusicInput {
+  return candidateToMusicInput(c)
+}
+
+function wait(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const t = setTimeout(resolve, ms)
+    signal.addEventListener('abort', () => {
+      clearTimeout(t)
+      resolve()
+    })
+  })
+}
+
+export function SongImportPage() {
+  const archive = useArchive()
+  const settings = useSettings()
+  const navigate = useNavigate()
+  const { toast, confirm } = useFeedback()
+  const [source, setSource] = useState<'youtube' | 'text'>('youtube')
+  const [url, setUrl] = useState('')
+  const [text, setText] = useState('')
+  const [order, setOrder] = useState<LineOrder>('title-artist')
+  const [loading, setLoading] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [listTitle, setListTitle] = useState('')
+  const [rows, setRows] = useState<Row[] | null>(null)
+  const [matching, setMatching] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const controller = useRef<AbortController | null>(null)
+
+  useEffect(() => () => controller.current?.abort(), [])
+
+  const existingSignatures = useMemo(
+    () => new Set((archive?.snapshot.music ?? []).map((m) => entryKey(m.title, m.artist))),
+    [archive],
+  )
+  const existingTracks = useMemo(
+    () => new Set((archive?.snapshot.music ?? []).map((m) => m.itunesTrackId).filter((t) => t !== null)),
+    [archive],
+  )
+
+  const update = (key: string, patch: Partial<Row>) =>
+    setRows((cur) => cur?.map((r) => (r.entry.key === key ? { ...r, ...patch } : r)) ?? cur)
+
+  /** 1曲ずつ iTunes で照合する（Apple の回数制限に合わせて約3秒間隔） */
+  const runMatching = async (list: Row[]) => {
+    controller.current?.abort()
+    const c = new AbortController()
+    controller.current = c
+    setMatching(true)
+    for (const row of list) {
+      if (c.signal.aborted) break
+      if (row.status !== 'waiting') continue
+      update(row.entry.key, { status: 'searching' })
+      const term = `${row.entry.title} ${row.entry.artist}`.trim()
+      let results: SongCandidate[] = []
+      let failed = false
+      for (let attempt = 0; attempt < 2 && !c.signal.aborted; attempt++) {
+        try {
+          results = await itunesProvider.search(term, c.signal)
+          if (!results.length && row.entry.artist) results = await itunesProvider.search(row.entry.title, c.signal)
+          failed = false
+          break
+        } catch (e) {
+          if ((e as Error).name === 'AbortError') break
+          failed = true
+          // 混み合っているときは30秒待ってからもう一度だけ試す
+          if (e instanceof SongSearchError && e.kind === 'rateLimited' && attempt === 0) await wait(31_000, c.signal)
+          else break
+        }
+      }
+      if (c.signal.aborted) {
+        update(row.entry.key, { status: 'skipped', choice: -1 })
+        break
+      }
+      if (failed) {
+        update(row.entry.key, { status: 'error', choice: -1 })
+        continue
+      }
+      const { best, quality, swapped } = pickBest(row.entry, results)
+      const others = results.filter((r) => r !== best).slice(0, 4)
+      const candidates = best ? [best, ...others] : results.slice(0, 5)
+      // 曲名とアーティストを逆に読み取っていたときは、表示と「照合しない」場合の登録内容も直す
+      const entry = swapped ? { ...row.entry, title: row.entry.artist, artist: row.entry.title } : row.entry
+      if (best && existingTracks.has(best.trackId)) {
+        update(row.entry.key, { entry, status: 'existing', candidates, choice: 0, include: false })
+      } else {
+        update(row.entry.key, { entry, status: quality, candidates, choice: best ? 0 : -1 })
+      }
+    }
+    setMatching(false)
+  }
+
+  const stopMatching = () => {
+    controller.current?.abort()
+    setRows((cur) => cur?.map((r) => (r.status === 'waiting' || r.status === 'searching' ? { ...r, status: 'skipped', choice: -1 } : r)) ?? cur)
+    setMatching(false)
+  }
+
+  const prepare = (entries: ImportEntry[], title: string) => {
+    if (!entries.length) {
+      setError('曲が見つかりませんでした。内容を確認してください')
+      return
+    }
+    const list: Row[] = dedupeEntries(entries).map((entry) => {
+      const exists = existingSignatures.has(entryKey(entry.title, entry.artist))
+      return { entry, status: exists ? 'existing' : 'waiting', candidates: [], choice: -1, include: !exists }
+    })
+    setListTitle(title)
+    setRows(list)
+    void runMatching(list)
+  }
+
+  const loadYouTube = async () => {
+    setError(null)
+    try {
+      const id = extractPlaylistId(url)
+      setLoading('プレイリストを読み込んでいます…')
+      const result = await fetchPlaylist(id, settings?.youtubeApiKey ?? '', {
+        onProgress: (n) => setLoading(`プレイリストを読み込んでいます…（${n}曲）`),
+      })
+      const entries: ImportEntry[] = []
+      let skipped = 0
+      result.videos.forEach((v, i) => {
+        const parsed = parseYouTubeVideo(v.title, v.channel)
+        if (!parsed || !parsed.title) {
+          skipped++
+          return
+        }
+        entries.push({ key: `y${i}`, title: parsed.title, artist: parsed.artist, source: v.title })
+      })
+      if (skipped) toast({ message: `削除・非公開の動画${skipped}件は除きました` })
+      prepare(entries, result.title)
+    } catch (e) {
+      setError(e instanceof YouTubeError ? e.message : `読み込めませんでした：${(e as Error).message}`)
+    } finally {
+      setLoading(null)
+    }
+  }
+
+  const loadText = () => {
+    setError(null)
+    prepare(parseSongList(text, order), '貼り付けた一覧')
+  }
+
+  const register = async () => {
+    if (!rows) return
+    const targets = rows.filter((r) => r.include && r.status !== 'existing')
+    if (!targets.length) return
+    if (matching) {
+      const ok = await confirm({
+        title: '照合の途中です',
+        message: 'まだ照合していない曲は、曲名・アーティストだけで登録します。よろしいですか？',
+        confirmLabel: '登録する',
+      })
+      if (!ok) return
+      stopMatching()
+    }
+    setSaving(true)
+    try {
+      const inputs: MusicInput[] = targets.map((r) =>
+        r.choice >= 0 && r.candidates[r.choice]
+          ? asMusic(r.candidates[r.choice])
+          : {
+              title: r.entry.title,
+              artist: r.entry.artist,
+              album: '',
+              source: 'manual',
+              itunesTrackId: null,
+              artworkUrl: null,
+              trackViewUrl: null,
+              releaseDate: null,
+            },
+      )
+      const { added, skipped } = await addMusicBulk(db, inputs)
+      toast({ message: `${added}曲を登録しました${skipped ? `（登録済みの${skipped}曲はスキップ）` : ''}` })
+      navigate('/songs', { replace: true })
+    } catch (e) {
+      toast({ message: `登録できませんでした：${(e as Error).message}`, tone: 'error' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!archive || !settings) return <p className={s.loading}>読み込んでいます…</p>
+
+  // ── 2. 確認 ──
+  if (rows) {
+    const done = rows.filter((r) => !['waiting', 'searching'].includes(r.status)).length
+    const remaining = rows.filter((r) => r.status === 'waiting').length
+    const count = rows.filter((r) => r.include && r.status !== 'existing').length
+    return (
+      <div>
+        <PageHeader title="曲をまとめて登録" fallback="/songs" />
+        <div className={s.page}>
+          <h1 className={s.title}>{listTitle}</h1>
+          <p className={s.lead}>
+            {rows.length}曲を読み込みました。ジャケット・アルバム・リリース日を取得するため、1曲ずつ iTunes で照合しています。
+          </p>
+          {matching ? (
+            <div className={s.progress} role="status" aria-live="polite">
+              <span>
+                照合中 {done} / {rows.length}
+                {remaining > 0 && `（残り約${Math.max(1, Math.ceil((remaining * 3.2) / 60))}分）`}
+              </span>
+              <button type="button" className={`${f.ghost} ${f.small}`} onClick={stopMatching}>
+                照合を止める
+              </button>
+            </div>
+          ) : (
+            <p className={s.doneNote}>照合が終わりました。候補を確認し、登録する曲にチェックを入れてください。</p>
+          )}
+
+          <ul className={s.list}>
+            {rows.map((r) => {
+              const chosen = r.choice >= 0 ? r.candidates[r.choice] : null
+              const locked = r.status === 'existing'
+              return (
+                <li key={r.entry.key} className={s.row} data-status={r.status}>
+                  <label className={s.check}>
+                    <input
+                      type="checkbox"
+                      checked={r.include}
+                      disabled={locked}
+                      onChange={(e) => update(r.entry.key, { include: e.target.checked })}
+                      aria-label={`${r.entry.title}を登録する`}
+                    />
+                  </label>
+                  <div className={s.body}>
+                    <div className={s.source}>
+                      {r.entry.title}
+                      {r.entry.artist && <span className={s.sourceArtist}>{r.entry.artist}</span>}
+                      <span className={s.badge} data-status={r.status}>
+                        {STATUS_LABEL[r.status]}
+                      </span>
+                    </div>
+                    {chosen ? (
+                      <div className={s.match}>
+                        <Artwork music={{ ...asMusic(chosen), id: '', createdAt: '', updatedAt: '' }} size={40} />
+                        <span className={s.matchText}>
+                          <span className={s.matchTitle}>{chosen.title}</span>
+                          <span className={s.matchMeta}>
+                            {chosen.artist}
+                            {chosen.album && `　${chosen.album}`}
+                            {chosen.releaseDate && `（${new Date(chosen.releaseDate).getFullYear()}年）`}
+                          </span>
+                        </span>
+                      </div>
+                    ) : (
+                      !['waiting', 'searching'].includes(r.status) &&
+                      !locked && <p className={s.manualNote}>曲名・アーティストだけで登録します（ジャケットなし）</p>
+                    )}
+                    {r.candidates.length > 0 && !locked && (
+                      <select
+                        className={`${f.select} ${s.choice}`}
+                        aria-label={`${r.entry.title}の候補`}
+                        value={r.choice}
+                        onChange={(e) => update(r.entry.key, { choice: Number(e.target.value) })}
+                      >
+                        {r.candidates.map((c, i) => (
+                          <option key={c.trackId} value={i}>
+                            {c.title}／{c.artist}
+                            {c.album ? `（${c.album}）` : ''}
+                          </option>
+                        ))}
+                        <option value={-1}>照合しない（曲名・アーティストで登録）</option>
+                      </select>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+        <div className={s.footer}>
+          <button
+            type="button"
+            className={f.ghost}
+            onClick={() => {
+              controller.current?.abort()
+              setRows(null)
+              setMatching(false)
+            }}
+          >
+            やり直す
+          </button>
+          <button type="button" className={f.primary} onClick={register} disabled={!count || saving}>
+            {saving ? '登録しています…' : `${count}曲を登録`}
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // ── 1. 読み込み ──
+  return (
+    <div>
+      <PageHeader title="曲をまとめて登録" fallback="/songs" />
+      <div className={s.page}>
+        <h1 className={s.title}>曲をまとめて登録</h1>
+        <p className={s.lead}>プレイリストの曲を、思い出とは別に曲だけ登録します。登録済みの曲は自動でスキップします。</p>
+        <div className={f.segmented} role="tablist" style={{ margin: '14px 0 18px' }}>
+          <button type="button" role="tab" aria-pressed={source === 'youtube'} onClick={() => setSource('youtube')}>
+            YouTube
+          </button>
+          <button type="button" role="tab" aria-pressed={source === 'text'} onClick={() => setSource('text')}>
+            曲名の一覧
+          </button>
+        </div>
+
+        {source === 'youtube' ? (
+          <div className={s.panel}>
+            <div className={f.field}>
+              <span className={f.label}>YouTube Data API キー</span>
+              <YouTubeKeyEditor />
+            </div>
+            <label className={f.field}>
+              <span className={f.label}>プレイリストの URL</span>
+              <input
+                className={f.input}
+                type="url"
+                inputMode="url"
+                placeholder="https://music.youtube.com/playlist?list=…"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+              />
+              <span className={f.hint}>
+                YouTube Music のプレイリストで「共有」→「リンクをコピー」した URL を貼り付けてください。公開範囲が「公開」か「限定公開」のプレイリストを読み込めます。
+              </span>
+            </label>
+            <button type="button" className={f.primary} onClick={loadYouTube} disabled={!url.trim() || !settings.youtubeApiKey || loading !== null}>
+              読み込む
+            </button>
+          </div>
+        ) : (
+          <div className={s.panel}>
+            <label className={f.field}>
+              <span className={f.label}>曲名の一覧（1行に1曲）</span>
+              <textarea
+                className={f.textarea}
+                style={{ fontFamily: 'var(--font-sans)', minHeight: 180 }}
+                placeholder={'チェリー / スピッツ\n夜に駆ける / YOASOBI\nLemon - 米津玄師'}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+              />
+              <span className={f.hint}>「/」「-」「｜」やタブで区切ります。番号や再生時間は無視します。アーティストがない行は曲名だけで照合します。</span>
+            </label>
+            <div className={f.field}>
+              <span className={f.label}>各行の順番</span>
+              <div className={f.segmented} role="group" aria-label="各行の順番">
+                <button type="button" aria-pressed={order === 'title-artist'} onClick={() => setOrder('title-artist')}>
+                  曲名 / アーティスト
+                </button>
+                <button type="button" aria-pressed={order === 'artist-title'} onClick={() => setOrder('artist-title')}>
+                  アーティスト / 曲名
+                </button>
+              </div>
+            </div>
+            <button type="button" className={f.primary} onClick={loadText} disabled={!text.trim()}>
+              読み込む
+            </button>
+          </div>
+        )}
+        {loading && (
+          <p className={s.status} role="status">
+            {loading}
+          </p>
+        )}
+        {error && <p className={s.error}>{error}</p>}
+      </div>
+    </div>
+  )
+}

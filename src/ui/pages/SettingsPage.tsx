@@ -18,6 +18,7 @@ import { cleanupOrphans, setSetting } from '../../db/repo'
 import { SEASON_LABEL, seasonOfDate } from '../../domain/fuzzyDate'
 import { APP_VERSION } from '../../version'
 import { useFeedback } from '../components/Feedback'
+import { YouTubeKeyEditor } from '../components/YouTubeKeyEditor'
 import { isIOS, isStandalone } from '../layout/Notices'
 import { useArchive } from '../state/archive'
 import { formatBytes, requestPersist, storageStatus } from '../state/persist'
@@ -82,6 +83,12 @@ export function SettingsPage() {
         </label>
       </section>
 
+      <section className={s.section}>
+        <h2 className={s.heading}>曲の一斉登録（YouTube）</h2>
+        <p className={s.text}>「曲 → まとめて登録」で YouTube のプレイリストの URL から曲を読み込むときに使う API キーです。</p>
+        <YouTubeKeyEditor />
+      </section>
+
       <BackupSection lastBackupAt={settings.lastBackupAt} />
       <RestoreSection />
       <StorageSection />
@@ -91,7 +98,7 @@ export function SettingsPage() {
         <p className={s.text}>
           Fondant Step {APP_VERSION}
           <br />
-          思い出・曲・写真はこの端末の中だけに保存され、サーバーには送信されません。曲を検索するときだけ、検索語が Apple（iTunes Search API）に送られます。検索で表示するジャケット画像は Apple から表示しているだけで、端末やバックアップには保存しません。
+          思い出・曲・写真はこの端末の中だけに保存され、サーバーには送信されません。曲を検索するときだけ、検索語が Apple（iTunes Search API）に送られます。プレイリストから一斉登録するときだけ、プレイリストの ID と API キーが Google（YouTube Data API）に送られます。検索で表示するジャケット画像は Apple から表示しているだけで、端末やバックアップには保存しません。
         </p>
       </section>
     </div>

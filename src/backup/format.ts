@@ -147,6 +147,9 @@ export type Manifest = z.infer<typeof manifestSchema>
 /** 復元時に端末の設定として引き継ぐキー（上書き復元のときのみ） */
 export const RESTORABLE_SETTINGS = ['seasonTheme', 'moveConfirm']
 
+/** バックアップに含めない、端末ごとの設定（秘密の値を含む） */
+export const DEVICE_ONLY_SETTINGS = ['youtubeApiKey']
+
 export function photoPath(photoId: string, variant: 'full' | 'thumb'): string {
   return `photos/${photoId}${variant === 'thumb' ? '.thumb' : ''}.jpg`
 }

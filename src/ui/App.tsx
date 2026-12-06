@@ -21,6 +21,7 @@ const router = createHashRouter([
       { path: 'memory/:id', lazy: async () => ({ Component: (await import('./pages/MemoryDetailPage')).MemoryDetailPage }) },
       { path: 'memory/:id/edit', lazy: async () => ({ Component: (await import('./pages/MemoryEditPage')).MemoryEditPage }) },
       { path: 'songs', lazy: async () => ({ Component: (await import('./pages/SongsPages')).SongsPage }) },
+      { path: 'songs/import', lazy: async () => ({ Component: (await import('./pages/SongImportPage')).SongImportPage }) },
       { path: 'songs/:id', lazy: async () => ({ Component: (await import('./pages/SongsPages')).SongDetailPage }) },
       { path: 'groups', lazy: async () => ({ Component: (await import('./pages/GroupsPages')).GroupsPage }) },
       { path: 'groups/new', lazy: async () => ({ Component: (await import('./pages/GroupsPages')).GroupEditPage }) },

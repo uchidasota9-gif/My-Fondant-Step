@@ -171,3 +171,24 @@ describe('入力中に参照先が削除された場合', () => {
     expect(await db.memoryGroups.where('memoryId').equals(res.id).count()).toBe(0)
   })
 })
+
+describe('曲のまとめて登録', () => {
+  it('既存の曲・一覧内の重複はスキップし、1つのトランザクションで登録する', async () => {
+    const db = freshDb()
+    await seedArchive(db) // チェリー（iTunes 1440747285）と「自作の歌／友人」がある
+    const { addMusicBulk } = await import('./repo')
+    const manual = (title: string, artist: string) => ({
+      title, artist, album: '', source: 'manual' as const, itunesTrackId: null, artworkUrl: null, trackViewUrl: null, releaseDate: null,
+    })
+    const result = await addMusicBulk(db, [
+      { ...manual('チェリー', 'スピッツ'), source: 'itunes', itunesTrackId: 1440747285 },
+      manual('自作の歌', '友人'),
+      manual('新しい歌', '誰か'),
+      manual('新しい歌', '誰か'),
+      manual('ﾛﾋﾞﾝｿﾝ', 'スピッツ'),
+      manual('  ', 'x'),
+    ])
+    expect(result).toEqual({ added: 2, skipped: 4 })
+    expect((await db.music.toArray()).map((m) => m.title).sort()).toEqual(['チェリー', 'ﾛﾋﾞﾝｿﾝ', '新しい歌', '自作の歌'].sort())
+  })
+})

@@ -54,7 +54,7 @@ test('同じ曲を複数の思い出に関連付けでき、解除しても曲�
 
   // この曲の思い出を記録（曲が追加済みの状態で、タイトルと日付だけを入力する）
   await page.getByRole('link', { name: 'この曲の思い出を記録' }).click()
-  await expect(page.locator('form').getByText('高嶺の花子さん')).toBeVisible()
+  await expect(page.locator('form').getByText('高嶺の花子さん', { exact: true })).toBeVisible()
   await page.getByPlaceholder('例：入学式の帰り道').fill('夏の帰り道')
   await setDate(page, { p: 'season', y: 2014, s: '夏' })
   await page.getByRole('button', { name: '保存する' }).click()
@@ -116,7 +116,7 @@ test('曲検索に失敗しても手入力で登録できる', async ({ page }) 
   await expect(page.getByText('同じ曲が登録されています')).toBeVisible()
   await page.getByRole('button', { name: '登録済みの曲を使う' }).click()
   await page.goto('#/songs')
-  await expect(page.locator('a[href*="#/songs/"]')).toHaveCount(1)
+  await expect(page.locator('a[href*="#/songs/"]:not([href$="/import"])')).toHaveCount(1)
 })
 
 test.describe('iPhone のブラウザ', () => {
