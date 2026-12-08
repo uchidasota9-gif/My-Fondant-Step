@@ -2,7 +2,7 @@
  * 配置結果（順序と位置）を、タイムラインの表示行に変換する。
  * 年の見出し・冬の帯・記録のない年の畳み込み・月の目盛り・時間差に応じた間隔を決める。
  */
-import { bandKey, bandYearOfKey, fromDayNumber, intervalLength, yearOfKey, yearStartKey } from './fuzzyDate'
+import { bandKey, bandYearOfKey, yearOfKey, yearStartKey } from './fuzzyDate'
 import type { LayoutResult } from './layout'
 import type { Id } from './types'
 
@@ -17,8 +17,6 @@ export type Row =
       id: Id
       key: number
       zone: Zone
-      /** この記録の位置で月が変わるなら、その月（軸に小さく表示） */
-      monthTick: number | null
       /** 直前の記録との時間差に応じた追加の間隔（px） */
       spacing: number
       /** 表示順での通し番号（0始まり） */
@@ -49,7 +47,6 @@ export function buildRows(layout: LayoutResult): Row[] {
   const rows: Row[] = []
   let prevZone: Zone | null = null
   let prevKey: number | null = null
-  let lastTick: number | null = null
   let header: Extract<Row, { kind: 'year' | 'band' }> | null = null
 
   layout.order.forEach((id, index) => {
@@ -75,22 +72,13 @@ export function buildRows(layout: LayoutResult): Row[] {
           : { kind: 'band', year: zone.year, key: bandKey(zone.year), count: 0 }
       rows.push(header)
       prevKey = null
-      lastTick = null
       prevZone = zone
     }
     header!.count++
 
-    let monthTick: number | null = null
-    if (zone.type === 'year' && intervalLength(item.interval) <= 45) {
-      const m = fromDayNumber(item.key).m
-      if (m !== lastTick) {
-        monthTick = m
-        lastTick = m
-      }
-    }
     const spacing = prevKey === null ? 0 : spacingForGap(item.key - prevKey)
     prevKey = item.key
-    rows.push({ kind: 'item', id, key: item.key, zone, monthTick, spacing, index })
+    rows.push({ kind: 'item', id, key: item.key, zone, spacing, index })
   })
   return rows
 }

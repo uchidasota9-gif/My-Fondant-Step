@@ -1,4 +1,4 @@
-/* タイムライン：左に時間軸の縦線、右に思い出。年号だけを大きく、それ以外は静かに。 */
+/* タイムライン：左に日付と時間軸の縦線、右に思い出。年号だけを大きく、それ以外は静かに。 */
 
 .timeline {
   position: relative;
@@ -196,15 +196,34 @@
   }
 }
 
-.month {
+/* 日付：時間軸の左に右寄せで置く */
+.when {
   position: absolute;
   left: 0;
-  width: calc(var(--axis-x) - 12px);
-  top: 18px;
+  top: 16px;
+  width: calc(var(--axis-x) - 14px);
+  display: grid;
+  justify-items: end;
+  gap: 4px;
   text-align: right;
-  font-size: 11px;
-  color: var(--pencil);
+}
+
+.whenDate {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--c-tone);
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  /* 折り返しは「〜」「年」の後（wbr）だけ */
+  word-break: keep-all;
+  transition: color 0.4s;
+}
+
+.whenMarks {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .dot {
@@ -229,7 +248,7 @@
   min-width: 0;
   display: grid;
   gap: 4px;
-  padding: 8px 10px 10px 12px;
+  padding: 10px 10px 10px 12px;
   border: none;
   border-left: 3px solid var(--c-tone);
   border-radius: 0 12px 12px 0;
@@ -242,6 +261,7 @@
   color: inherit;
 }
 
+/* つかんでいるカード（ghost）の日付 */
 .dateLabel {
   display: flex;
   align-items: center;
@@ -364,6 +384,11 @@
 
 .timeline[data-reorder] .cardBody {
   cursor: pointer;
+}
+
+/* 並び替え中は右端にハンドルが入るため、写真のサムネイルを省いてタイトルの幅を確保する */
+.timeline[data-reorder] .cover {
+  display: none;
 }
 
 .indicator {

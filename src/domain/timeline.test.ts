@@ -46,12 +46,6 @@ describe('buildRows', () => {
       'd',
     ])
   })
-
-  it('月の目盛りは日付が細かい記録で月が変わる位置にだけ付く', () => {
-    const ms = [mem('a', day(2024, 4, 1)), mem('b', day(2024, 4, 20)), mem('y', { start: { p: 'year', y: 2024 } }), mem('c', day(2024, 8, 1))]
-    const items = buildRows(computeLayout(ms, [])).filter((r) => r.kind === 'item')
-    expect(items.map((r) => (r.kind === 'item' ? r.monthTick : null))).toEqual([4, null, null, 8])
-  })
 })
 
 describe('computeFrames', () => {

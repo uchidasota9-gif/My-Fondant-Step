@@ -135,6 +135,21 @@ export function TimelineView({ archive, reorder, highlightGroupId, focusId, onRe
   )
 }
 
+/** 日付の折り返し位置：「〜」と「年」の後でだけ折り返す（数字の途中で切らない） */
+function withBreaks(label: string): ReactNode[] {
+  const out: ReactNode[] = []
+  let part = ''
+  for (const ch of label) {
+    part += ch
+    if (ch === '〜' || ch === '年') {
+      out.push(part, <wbr key={out.length} />)
+      part = ''
+    }
+  }
+  if (part) out.push(part)
+  return out
+}
+
 const MemoryRow = memo(function MemoryRow({
   archive,
   row,
@@ -176,10 +191,15 @@ const MemoryRow = memo(function MemoryRow({
 
   const content = (
     <>
-      <span className={s.dateLabel}>
-        {dateLabel}
-        {sameUnit && <span className={s.same}>同時期</span>}
-        {!item.isAuto && <span className={s.manual} title="表示位置を手動で調整しています" aria-label="位置を手動で調整済み" />}
+      {/* 日付は時間軸の左に表示する（カードと同じリンクの中なので、押すと詳細へ） */}
+      <span className={s.when}>
+        <span className={s.whenDate}>{withBreaks(dateLabel)}</span>
+        {(sameUnit || !item.isAuto) && (
+          <span className={s.whenMarks}>
+            {!item.isAuto && <span className={s.manual} title="表示位置を手動で調整しています" aria-label="位置を手動で調整済み" />}
+            {sameUnit && <span className={s.same}>同時期</span>}
+          </span>
+        )}
       </span>
       <span className={s.cardMain}>
         <Artwork music={music} size={48} />
@@ -226,7 +246,6 @@ const MemoryRow = memo(function MemoryRow({
         } as CSSProperties
       }
     >
-      {row.monthTick !== null && <span className={s.month}>{row.monthTick}月</span>}
       <span className={s.dot} data-exact={exact || undefined} aria-hidden="true" />
       {reorder ? (
         <button type="button" className={s.cardBody} onClick={() => onReorderTap(row.id)} aria-label={`${memory.title}の位置を調整`}>
