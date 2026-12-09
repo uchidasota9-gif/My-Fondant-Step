@@ -135,6 +135,9 @@ export function TimelineView({ archive, reorder, highlightGroupId, focusId, onRe
   )
 }
 
+/** カードに小さく並べる、2曲目以降のジャケットの数（これを超える分は「+N」） */
+const MORE_SONGS = 4
+
 /** 日付の折り返し位置：「〜」と「年」の後でだけ折り返す（数字の途中で切らない） */
 function withBreaks(label: string): ReactNode[] {
   const out: ReactNode[] = []
@@ -177,6 +180,11 @@ const MemoryRow = memo(function MemoryRow({
   const item = archive.layout.items.get(row.id)!
   const songs = archive.songsByMemory.get(row.id) ?? []
   const music = songs[0] ? archive.musicById.get(songs[0].musicId) : null
+  // 2曲目以降（曲名の下に小さなジャケットで並べる）
+  const others = songs
+    .slice(1)
+    .map((l) => archive.musicById.get(l.musicId))
+    .filter((m) => m !== undefined)
   // 代表曲のジャケットの色でカードを彩る（画面に入ってから計算。なければ季節の色）
   const color = useArtworkColor(music, visible)
   const cover = coverPhotoOf(archive, memory)
@@ -227,6 +235,15 @@ const MemoryRow = memo(function MemoryRow({
         </span>
         {cover && <PhotoThumb photo={cover} size={56} className={s.cover} />}
       </span>
+      {others.length > 0 && (
+        // 曲数は「ほか○曲」で読み上げるので、ジャケットの列は読み上げない
+        <span className={s.moreSongs} aria-hidden="true">
+          {others.slice(0, MORE_SONGS).map((m) => (
+            <Artwork key={m.id} music={m} size={28} />
+          ))}
+          {others.length > MORE_SONGS && <span className={s.moreCount}>+{others.length - MORE_SONGS}</span>}
+        </span>
+      )}
     </>
   )
 

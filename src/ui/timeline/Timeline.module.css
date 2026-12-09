@@ -338,6 +338,23 @@
   margin-left: 0.6em;
 }
 
+/* 2曲目以降のジャケット：曲名の下に、文字の位置にそろえて並べる（写真の下まで使える） */
+.moreSongs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  /* 1曲目のジャケット48px＋間隔12px */
+  margin-left: 60px;
+  overflow: hidden;
+}
+
+.moreCount {
+  flex: none;
+  font-size: 11px;
+  color: var(--pencil);
+  margin-left: 2px;
+}
+
 .labels {
   display: flex;
   flex-wrap: wrap;
