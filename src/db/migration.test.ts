@@ -1,7 +1,7 @@
 import Dexie from 'dexie'
 import { describe, expect, it } from 'vitest'
 import { appendNotes, listenedFromNote, mergeSituationIntoBody, SITUATION_HEADING } from '../domain/migrations'
-import { ArchiveDB, STORES } from './db'
+import { ArchiveDB, STORES, STORES_V3 } from './db'
 
 describe('「当時の状況」の廃止に伴う移行', () => {
   it('文章の末尾に見出し付きで移す（空なら何もしない）', () => {
@@ -75,6 +75,29 @@ describe('「聴き始めた日」の廃止に伴う移行', () => {
     expect(links).toHaveLength(5)
     for (const l of links) expect('listenedFrom' in l).toBe(false)
     expect(await db.folders.count()).toBe(0)
+    db.close()
+  })
+})
+
+describe('v4（最近削除した記録・以前の内容・同期の情報）への移行', () => {
+  it('v3 のデータはそのままで、空のテーブルが加わる', async () => {
+    const name = `migrate-v4-${Math.random().toString(36).slice(2)}`
+    const old = new Dexie(name)
+    old.version(3).stores(STORES_V3)
+    await old.table('memories').put({ id: 'a', title: 'A', body: '本文' })
+    await old.table('folders').put({ id: 'f', name: 'フォルダ', musicIds: ['x'] })
+    await old.table('photoData').put({ id: 'p', full: new ArrayBuffer(4), thumb: new ArrayBuffer(2) })
+    old.close()
+
+    const db = new ArchiveDB(name)
+    expect(await db.memories.get('a')).toEqual({ id: 'a', title: 'A', body: '本文' })
+    expect((await db.folders.get('f'))?.musicIds).toEqual(['x'])
+    expect(await db.photoData.count()).toBe(1)
+    expect(await db.trash.count()).toBe(0)
+    expect(await db.history.count()).toBe(0)
+    expect(await db.syncMeta.count()).toBe(0)
+    expect(await db.syncState.count()).toBe(0)
+    expect(db.verno).toBe(4)
     db.close()
   })
 })

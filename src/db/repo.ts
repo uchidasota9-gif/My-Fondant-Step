@@ -23,7 +23,9 @@ import type {
   PhotoOwnerType,
   RelationType,
 } from '../domain/types'
+import { aggKey } from './aggregates'
 import { type ArchiveDB, newId, nowIso } from './db'
+import { captureTrash, releasePhotoData, retainedPhotoIds } from './trash'
 
 // ───────────────────────── 読み込み ─────────────────────────
 
@@ -93,7 +95,7 @@ export async function saveMemory(
   const id = opts.id ?? newId()
   const now = nowIso()
   let positionReset = false
-  await db.transaction('rw', [...db.dataTables, db.photoData, db.drafts, db.settings], async () => {
+  await db.transaction('rw', [...db.dataTables, db.photoData, db.drafts, db.settings, db.trash, db.history], async () => {
     const existing = opts.id ? await db.memories.get(opts.id) : undefined
     if (opts.id && !existing) throw new Error('編集中の思い出が見つかりません（削除された可能性があります）')
     const date = normalizeFuzzyDate(input.date)
@@ -189,20 +191,23 @@ async function adoptPhotos(
   const keepIds = new Set(keep.map((p) => p.id))
   const removed = [...candidates.values()].filter((p) => !keepIds.has(p.id)).map((p) => p.id)
   await db.photos.bulkDelete(removed)
-  await db.photoData.bulkDelete(removed)
   await db.photos.bulkPut(keep)
+  // 最近削除した記録・以前の内容が参照している写真のデータは残す
+  await releasePhotoData(db, removed)
   return keep.map((p) => p.id)
 }
 
+/** 思い出を削除する（写真・前後関係とともに、最近削除した記録に30日間残す） */
 export async function deleteMemory(db: ArchiveDB, id: string): Promise<void> {
-  await db.transaction('rw', [...db.dataTables, db.photoData, db.settings], async () => {
+  await db.transaction('rw', [...db.dataTables, db.photoData, db.settings, db.trash, db.history], async () => {
+    await captureTrash(db, aggKey('m', id), 'local')
     await db.memoryMusic.where('memoryId').equals(id).delete()
     await db.memoryGroups.where('memoryId').equals(id).delete()
     await db.relations.where('aId').equals(id).delete()
     await db.relations.where('bId').equals(id).delete()
     const photoIds = (await db.photos.where('[ownerType+ownerId]').equals(['memory', id]).toArray()).map((p) => p.id)
     await db.photos.bulkDelete(photoIds)
-    await db.photoData.bulkDelete(photoIds)
+    await releasePhotoData(db, photoIds)
     await db.memories.delete(id)
     await markChanged(db)
   })
@@ -354,8 +359,10 @@ export async function addMusicFromSearch(db: ArchiveDB, input: MusicInput): Prom
   return { id: await saveMusic(db, input), existed: false }
 }
 
+/** 曲をアプリから削除する（使われていた思い出・フォルダの情報とともに、最近削除した記録に30日間残す） */
 export async function deleteMusic(db: ArchiveDB, id: string): Promise<void> {
-  await db.transaction('rw', [...db.dataTables, db.photoData, db.settings], async () => {
+  await db.transaction('rw', [...db.dataTables, db.photoData, db.settings, db.trash, db.history], async () => {
+    await captureTrash(db, aggKey('s', id), 'local')
     await db.memoryMusic.where('musicId').equals(id).delete()
     // フォルダからも外す
     const folders = await db.folders.filter((f) => f.musicIds.includes(id)).toArray()
@@ -363,7 +370,7 @@ export async function deleteMusic(db: ArchiveDB, id: string): Promise<void> {
     await db.folders.bulkPut(folders.map((f) => ({ ...f, musicIds: f.musicIds.filter((x) => x !== id), updatedAt: now })))
     const photoIds = (await db.photos.where('[ownerType+ownerId]').equals(['music', id]).toArray()).map((p) => p.id)
     await db.photos.bulkDelete(photoIds)
-    await db.photoData.bulkDelete(photoIds)
+    await releasePhotoData(db, photoIds)
     await db.music.delete(id)
     await markChanged(db)
   })
@@ -511,9 +518,10 @@ export async function renameFolder(db: ArchiveDB, id: string, name: string): Pro
   })
 }
 
-/** フォルダだけを削除する（中の曲は残る） */
+/** フォルダだけを削除する（中の曲は残る。フォルダは最近削除した記録に30日間残す） */
 export async function deleteFolder(db: ArchiveDB, id: string): Promise<void> {
-  await db.transaction('rw', [db.folders, db.settings], async () => {
+  await db.transaction('rw', [db.folders, db.settings, db.trash], async () => {
+    await captureTrash(db, aggKey('f', id), 'local')
     await db.folders.delete(id)
     await markChanged(db)
   })
@@ -572,7 +580,7 @@ export async function saveGroup(
 ): Promise<string> {
   const id = opts.id ?? newId()
   const now = nowIso()
-  await db.transaction('rw', [...db.dataTables, db.photoData, db.drafts, db.settings], async () => {
+  await db.transaction('rw', [...db.dataTables, db.photoData, db.drafts, db.settings, db.trash, db.history], async () => {
     const existing = opts.id ? await db.groups.get(opts.id) : undefined
     if (opts.id && !existing) throw new Error('グループが見つかりません')
     const keptPhotoIds = await adoptPhotos(db, 'group', id, input.photoIds.slice(0, 1), opts.draftId)
@@ -625,12 +633,14 @@ export async function removeGroupMember(db: ArchiveDB, groupId: string, memoryId
   })
 }
 
+/** 期間グループを削除する（思い出は残る。グループは所属とともに最近削除した記録に30日間残す） */
 export async function deleteGroup(db: ArchiveDB, id: string): Promise<void> {
-  await db.transaction('rw', [...db.dataTables, db.photoData, db.settings], async () => {
+  await db.transaction('rw', [...db.dataTables, db.photoData, db.settings, db.trash, db.history], async () => {
+    await captureTrash(db, aggKey('g', id), 'local')
     await db.memoryGroups.where('groupId').equals(id).delete()
     const photoIds = (await db.photos.where('[ownerType+ownerId]').equals(['group', id]).toArray()).map((p) => p.id)
     await db.photos.bulkDelete(photoIds)
-    await db.photoData.bulkDelete(photoIds)
+    await releasePhotoData(db, photoIds)
     await db.groups.delete(id)
     await markChanged(db)
   })
@@ -678,7 +688,7 @@ export async function setOwnerPhotos(
   ownerId: string,
   photoIds: string[],
 ): Promise<void> {
-  await db.transaction('rw', [db.photos, db.photoData, db.settings], async () => {
+  await db.transaction('rw', [db.photos, db.photoData, db.settings, db.trash, db.history], async () => {
     await adoptPhotos(db, ownerType, ownerId, photoIds)
     await markChanged(db)
   })
@@ -716,7 +726,7 @@ export async function discardDraft(db: ArchiveDB, id: string): Promise<void> {
  */
 export async function cleanupOrphans(db: ArchiveDB, now = Date.now()): Promise<number> {
   let removed = 0
-  await db.transaction('rw', [...db.dataTables, db.photoData, db.drafts], async () => {
+  await db.transaction('rw', [...db.dataTables, db.photoData, db.drafts, db.trash, db.history], async () => {
     const [memories, music, groups, allDrafts, photos] = await Promise.all([
       db.memories.toCollection().primaryKeys(),
       db.music.toCollection().primaryKeys(),
@@ -750,7 +760,8 @@ export async function cleanupOrphans(db: ArchiveDB, now = Date.now()): Promise<n
         (p.ownerType !== 'draft' || staleDraftSet.has(p.ownerId) || now - Date.parse(p.createdAt) > DAY),
     )
     await db.photos.bulkDelete(orphanPhotos.map((p) => p.id))
-    const livePhotoIds = new Set(photos.filter((p) => !orphanPhotos.includes(p)).map((p) => p.id))
+    // 最近削除した記録・以前の内容が参照している写真のデータも残す
+    const livePhotoIds = new Set([...photos.filter((p) => !orphanPhotos.includes(p)).map((p) => p.id), ...(await retainedPhotoIds(db))])
     const dataIds = await db.photoData.toCollection().primaryKeys()
     const orphanData = dataIds.filter((id) => !livePhotoIds.has(id))
     await db.photoData.bulkDelete(orphanData)

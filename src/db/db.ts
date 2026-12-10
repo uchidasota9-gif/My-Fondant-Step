@@ -4,6 +4,7 @@
  */
 import Dexie, { type Table } from 'dexie'
 import { mergeSituationIntoBody, withoutListenedFrom } from '../domain/migrations'
+import type { HistoryEntry, TrashEntry } from './trash'
 import type {
   Draft,
   Folder,
@@ -19,7 +20,7 @@ import type {
 } from '../domain/types'
 
 export const DB_NAME = 'fondant-step'
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 /** v1・v2 のテーブルとインデックスの定義 */
 export const STORES = {
@@ -38,6 +39,35 @@ export const STORES = {
 /** v3：曲のフォルダを追加 */
 export const STORES_V3 = { ...STORES, folders: 'id, sourceId, updatedAt' }
 
+/**
+ * v4：最近削除した記録（trash）、以前の内容（history）、同期の情報（syncMeta・syncState）を追加。
+ * どれもバックアップには含めず、復元でも変えない（dataTables に入れない）。
+ */
+export const STORES_V4 = {
+  ...STORES_V3,
+  trash: 'id, deletedAt, key, *photoIds',
+  history: 'id, savedAt, key, *photoIds',
+  syncMeta: 'key',
+  syncState: 'key',
+}
+
+/** 同期：まとまりごとの版（v: 版、b: もとにした版、h: 内容のハッシュ、d: 削除の印、a: 自動の版、i: まとめた先） */
+export interface SyncMetaRow {
+  key: string
+  v: string
+  b: string | null
+  h: string
+  d?: 1
+  a?: 1
+  i?: string
+}
+
+/** 同期：端末ごとの状態（端末ID・時計・トークン・データ鍵など。同期しない） */
+export interface SyncStateRow {
+  key: string
+  value: unknown
+}
+
 export class ArchiveDB extends Dexie {
   memories!: Table<Memory, string>
   music!: Table<Music, string>
@@ -50,6 +80,10 @@ export class ArchiveDB extends Dexie {
   drafts!: Table<Draft, string>
   settings!: Table<SettingRow, string>
   folders!: Table<Folder, string>
+  trash!: Table<TrashEntry, string>
+  history!: Table<HistoryEntry, string>
+  syncMeta!: Table<SyncMetaRow, string>
+  syncState!: Table<SyncStateRow, string>
 
   constructor(name = DB_NAME) {
     super(name)
@@ -81,6 +115,8 @@ export class ArchiveDB extends Dexie {
         await tx.table('memories').bulkPut(changed)
         await tx.table('memoryMusic').bulkPut(result.links)
       })
+    // v4：テーブルの追加のみ（既存のデータは変えない）
+    this.version(4).stores(STORES_V4)
   }
 
   /** 思い出・曲・グループとその関連（写真のバイナリ以外）を扱うテーブル */

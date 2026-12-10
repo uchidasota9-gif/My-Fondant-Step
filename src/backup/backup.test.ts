@@ -1,8 +1,8 @@
 import { strToU8, unzipSync, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { cleanupOrphans, loadSnapshot, saveMemory, saveMusic } from '../db/repo'
+import { addPhoto, cleanupOrphans, deleteMemory, loadSnapshot, saveMemory, saveMusic } from '../db/repo'
+import { deleteTrashEntries, restoreFromTrash } from '../db/trash'
 import { fakeImage, freshDb, memoryInput, seedArchive } from '../test/fixtures'
-import { addPhoto } from '../db/repo'
 import { createBackup } from './export'
 import { applyImport, BackupError, planImport, readBackupFiles, readLocalState, stableStringify } from './restore'
 import type { ArchiveDB } from '../db/db'
@@ -152,7 +152,7 @@ describe('上書きと追加', () => {
     expect(planImport(local, parsed, 'merge', 'backup').next.memories.find((m) => m.id === ids.m3)!.title).toBe('あの冬')
   })
 
-  it('上書きすると、バックアップにない手元のデータと写真は消える', async () => {
+  it('上書きすると、バックアップにない手元のデータは消え、写真ごと最近削除した記録に30日間残る', async () => {
     const source = freshDb()
     await seedArchive(source)
     const { files } = await createBackup(source)
@@ -161,6 +161,27 @@ describe('上書きと追加', () => {
     await addPhoto(target, 'memory', own.id, fakeImage(50))
     await restoreInto(target, files, 'replace')
     expect((await target.memories.toArray()).map((m) => m.title).sort()).toEqual(['あの冬', '入学式', '夏の終わり'])
+    const trash = await target.trash.toArray()
+    expect(trash.map((e) => [e.title, e.origin, e.photoIds.length])).toEqual([['消える予定', 'restore', 1]])
+    expect(await target.photoData.count()).toBe(3)
+    // 戻せる
+    expect(await restoreFromTrash(target, trash[0].id)).toEqual({ ok: true, key: `m:${own.id}` })
+    expect((await target.memories.toArray()).map((m) => m.title).sort()).toEqual(['あの冬', '入学式', '夏の終わり', '消える予定'])
+    expect(await target.photos.where('ownerId').equals(own.id).count()).toBe(1)
+  })
+
+  it('上書きしても、最近削除した記録が持つ写真のデータは消さない', async () => {
+    const source = freshDb()
+    await seedArchive(source)
+    const { files } = await createBackup(source)
+    const target = freshDb()
+    const own = await saveMemory(target, memoryInput({ title: '先に消した記録' }))
+    await addPhoto(target, 'memory', own.id, fakeImage(51))
+    await deleteMemory(target, own.id)
+    await restoreInto(target, files, 'replace')
+    expect(await target.trash.count()).toBe(1)
+    expect(await target.photoData.count()).toBe(3)
+    await deleteTrashEntries(target)
     expect(await target.photoData.count()).toBe(2)
   })
 })

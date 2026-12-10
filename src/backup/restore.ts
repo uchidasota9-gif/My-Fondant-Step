@@ -8,7 +8,11 @@
  * どの段階で失敗しても、既存のデータは変更されない。
  */
 import { unzipSync } from 'fflate'
+import { buildAggregates } from '../db/aggregates'
 import type { ArchiveDB } from '../db/db'
+import { loadSnapshot } from '../db/repo'
+import { captureTrash, retainedPhotoIds } from '../db/trash'
+import { stableStringify } from '../domain/hash'
 import { computeLayout } from '../domain/layout'
 import { withoutListenedFrom, withoutSituation } from '../domain/migrations'
 import { normalizeText } from '../domain/search'
@@ -269,19 +273,8 @@ export interface ImportPlan {
   stats: ImportStats
 }
 
-/** キー順に依存しない比較用の文字列 */
-export function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`
-  if (value && typeof value === 'object') {
-    const obj = value as Record<string, unknown>
-    return `{${Object.keys(obj)
-      .filter((k) => obj[k] !== undefined)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`)
-      .join(',')}}`
-  }
-  return JSON.stringify(value)
-}
+/** キー順に依存しない比較用の文字列（同期と共通） */
+export { stableStringify }
 
 function emptyStats(): ImportStats {
   return {
@@ -537,10 +530,17 @@ export async function applyImport(
   }
 
   // B) メタデータを1つのトランザクションで置き換える（失敗すれば全体が元に戻る）
-  await db.transaction('rw', [...db.dataTables, db.settings, db.photoData, db.drafts], async () => {
+  await db.transaction('rw', [...db.dataTables, db.settings, db.photoData, db.drafts, db.trash, db.history], async () => {
     if (opts.failAfterPhotos) throw new Error('テスト用の失敗')
     const n = plan.next
     if (plan.mode === 'replace') {
+      // 上書きで外れる記録は、写真ごと最近削除した記録に30日間残す
+      const local = buildAggregates(await loadSnapshot(db))
+      const kept = new Set(buildAggregates(n).keys())
+      const now = new Date().toISOString()
+      for (const [key, agg] of local) {
+        if (agg.kind !== 'r' && !kept.has(key)) await captureTrash(db, key, 'restore', now)
+      }
       await Promise.all([...db.dataTables.map((t) => t.clear()), db.settings.clear()])
     }
     if (plan.clearDrafts) await db.drafts.clear()
@@ -553,7 +553,9 @@ export async function applyImport(
     await db.photos.bulkPut(n.photos)
     await db.folders.bulkPut(n.folders)
     await db.settings.bulkPut(n.settings)
-    await db.photoData.bulkDelete(plan.photoIdsToDelete)
+    // 最近削除した記録・以前の内容が参照している写真のデータは残す
+    const retained = await retainedPhotoIds(db)
+    await db.photoData.bulkDelete(plan.photoIdsToDelete.filter((id) => !retained.has(id)))
     await db.settings.put({ key: 'lastChangeAt', value: new Date().toISOString() })
     if (plan.mode === 'replace') {
       // 復元直後のデータはバックアップと一致している

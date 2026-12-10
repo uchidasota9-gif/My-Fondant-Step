@@ -9,16 +9,21 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { db } from './db/db'
 import { cleanupOrphans } from './db/repo'
+import { purgeExpired } from './db/trash'
 import { seasonOfDate } from './domain/fuzzyDate'
 import { App } from './ui/App'
 
 // 季節テーマの初期値（設定の読み込み前に色が切り替わるのを防ぐ）
 document.documentElement.dataset.season = seasonOfDate()
 
-// 起動時の点検：途中で中断された復元などで残った不要なデータを掃除する
-cleanupOrphans(db).catch(() => {
-  /* 点検に失敗しても利用は続けられる */
-})
+// 起動時の点検：途中で中断された復元などで残った不要なデータと、30日を過ぎた
+// 「最近削除した記録」「以前の内容」を掃除する
+purgeExpired(db)
+  .catch(() => 0)
+  .then(() => cleanupOrphans(db))
+  .catch(() => {
+    /* 点検に失敗しても利用は続けられる */
+  })
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fakeImage, freshDb, memoryInput, seedArchive } from '../test/fixtures'
+import { deleteTrashEntries } from './trash'
 import {
   addPhoto,
   cleanupOrphans,
@@ -47,7 +48,7 @@ describe('思い出・曲・グループの多対多', () => {
     expect((await linkMusic(db, ids.m3, ids.songB)).added).toBe(false)
   })
 
-  it('思い出を削除すると関連・前後関係・写真も消えるが、曲とグループは残る', async () => {
+  it('思い出を削除すると関連・前後関係・写真も消えるが、曲とグループは残る（写真のデータは最近削除した記録が持つ）', async () => {
     const db = freshDb()
     const ids = await seedArchive(db)
     await deleteMemory(db, ids.m1)
@@ -55,9 +56,14 @@ describe('思い出・曲・グループの多対多', () => {
     expect(await db.groups.count()).toBe(1)
     expect(await db.memoryMusic.where('memoryId').equals(ids.m1).count()).toBe(0)
     expect(await db.photos.count()).toBe(0)
-    expect(await db.photoData.count()).toBe(0)
+    // 写真のデータは、最近削除した記録から戻せるように残る
+    expect(await db.photoData.count()).toBe(2)
+    expect((await db.trash.toArray()).map((e) => [e.key, e.photoIds.length])).toEqual([[`m:${ids.m1}`, 2]])
     await deleteMemory(db, ids.m2)
     expect(await db.relations.count()).toBe(0)
+    // 完全に削除すると写真のデータも消える
+    await deleteTrashEntries(db)
+    expect(await db.photoData.count()).toBe(0)
   })
 
   it('曲・グループを削除しても思い出は残る', async () => {
