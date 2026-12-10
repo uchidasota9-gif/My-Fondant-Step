@@ -18,6 +18,7 @@ import {
 import { seasonOfDate } from '../../domain/fuzzyDate'
 import { Icon } from '../components/Icon'
 import { SyncIndicator } from '../components/SyncIndicator'
+import { TestBadge } from '../components/TestBadge'
 import { TimelinePage } from '../pages/TimelinePage'
 import { useSettings } from '../state/settings'
 import s from './Layout.module.css'
@@ -230,6 +231,7 @@ function NarrowNav({ update }: { update: (() => void) | null }) {
         <div className={s.navTop}>
           <Link to="/" className={s.brand}>
             Fondant Step
+            <TestBadge />
           </Link>
           <div className={s.actions}>
             <Link to="/memory/new" className={s.add} aria-label="思い出を記録する">

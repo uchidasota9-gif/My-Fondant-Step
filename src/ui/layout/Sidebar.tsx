@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { yearIndex } from '../../domain/timelineRows'
 import { Icon } from '../components/Icon'
 import { SyncIndicator } from '../components/SyncIndicator'
+import { TestBadge } from '../components/TestBadge'
 import { useArchive } from '../state/archive'
 import type { Section } from './panes'
 import s from './Sidebar.module.css'
@@ -43,6 +44,7 @@ export function Sidebar({
     <aside className={s.side}>
       <Link to="/" className={s.brand}>
         Fondant Step
+        <TestBadge />
       </Link>
       <Link to="/memory/new" className={s.add}>
         <Icon name="plus" size={17} />

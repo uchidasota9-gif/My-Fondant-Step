@@ -16,6 +16,8 @@ import {
 import { db } from '../../db/db'
 import { cleanupOrphans, setSetting } from '../../db/repo'
 import { SEASON_LABEL, seasonOfDate } from '../../domain/fuzzyDate'
+import { IS_TEST_VERSION } from '../../flavor'
+import { SYNC_AVAILABLE } from '../../sync/config'
 import { APP_VERSION } from '../../version'
 import { useFeedback } from '../components/Feedback'
 import { YouTubeKeyEditor } from '../components/YouTubeKeyEditor'
@@ -103,9 +105,18 @@ export function SettingsPage() {
         <h2 className={s.heading}>このアプリについて</h2>
         <p className={s.text}>
           Fondant Step {APP_VERSION}
+          {IS_TEST_VERSION && '（試験版）'}
           <br />
-          思い出・曲・写真はこの端末の中に保存されます。同期を使うときだけ、合言葉で暗号化してから、あなたの Google ドライブ（このアプリ専用の見えない場所）に保存します（Google にも内容は読めません）。曲を検索するときだけ、検索語が Apple（iTunes Search API）に送られます。プレイリストから一斉登録するときだけ、プレイリストの ID と API キーが Google（YouTube Data API）に送られます。検索で表示するジャケット画像は Apple から表示しているだけで、端末やバックアップには保存しません。
+          思い出・曲・写真はこの端末の中に保存されます。
+          {SYNC_AVAILABLE &&
+            '同期を使うときだけ、合言葉で暗号化してから、あなたの Google ドライブ（このアプリ専用の見えない場所）に保存します（Google にも内容は読めません）。'}
+          曲を検索するときだけ、検索語が Apple（iTunes Search API）に送られます。プレイリストから一斉登録するときだけ、プレイリストの ID と API キーが Google（YouTube Data API）に送られます。検索で表示するジャケット画像は Apple から表示しているだけで、端末やバックアップには保存しません。
         </p>
+        {IS_TEST_VERSION && (
+          <p className={s.note}>
+            これは試験版です（公開する前の機能を試すための版）。記録は公開版とは別に、この端末の中に保存します。同期のデータも、公開版とは別のファイルとしてドライブに保存します。公開版の記録には影響しません。
+          </p>
+        )}
       </section>
     </div>
   )
