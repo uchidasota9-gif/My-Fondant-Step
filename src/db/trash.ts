@@ -22,8 +22,8 @@ export const KEEP_DAYS = 30
 const DAY = 86_400_000
 
 export type TrashKind = Exclude<AggKind, 'r'>
-/** local：この端末で削除／remote：ほかの端末で削除／restore：上書きの復元で外れた */
-export type TrashOrigin = 'local' | 'remote' | 'restore'
+/** local：この端末で削除／remote：ほかの端末で削除／restore：上書きの復元で外れた／merged：重複していた曲をまとめた */
+export type TrashOrigin = 'local' | 'remote' | 'restore' | 'merged'
 
 /** 戻すときに、ほかの記録とのつながりも戻すための情報 */
 export interface TrashUsage {

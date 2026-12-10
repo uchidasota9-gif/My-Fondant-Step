@@ -96,21 +96,35 @@ export function aggregateKey(agg: Aggregate): string {
 const byOrderThenId = (a: { order: number; id: string }, b: { order: number; id: string }) =>
   a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
-/** 子の並びを決まった順にする（どの端末で作っても同じハッシュになるように） */
+function ownPhotos(photos: Photo[], ownerType: Exclude<PhotoOwnerType, 'draft'>, ownerId: string): Photo[] {
+  return photos
+    .map((p) => (p.ownerType === ownerType && p.ownerId === ownerId ? p : { ...p, ownerType, ownerId }))
+    .sort(byOrderThenId)
+}
+
+/**
+ * 決まった形にする（どの端末で作っても同じハッシュになるように）：
+ * 子の並びを決まった順にし、子の持ち主の項目をこのまとまりに合わせる。
+ */
 export function normalizeAggregate<T extends Aggregate>(agg: T): T {
   switch (agg.kind) {
-    case 'm':
+    case 'm': {
+      const id = agg.memory.id
       return {
         ...agg,
-        songs: [...agg.songs].sort(byOrderThenId),
-        groups: [...agg.groups].sort((a, b) =>
-          a.groupId < b.groupId ? -1 : a.groupId > b.groupId ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-        ),
-        photos: [...agg.photos].sort(byOrderThenId),
+        songs: agg.songs.map((l) => (l.memoryId === id ? l : { ...l, memoryId: id })).sort(byOrderThenId),
+        groups: agg.groups
+          .map((l) => (l.memoryId === id ? l : { ...l, memoryId: id }))
+          .sort((a, b) =>
+            a.groupId < b.groupId ? -1 : a.groupId > b.groupId ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+          ),
+        photos: ownPhotos(agg.photos, 'memory', id),
       }
+    }
     case 's':
+      return { ...agg, photos: ownPhotos(agg.photos, 'music', agg.music.id) }
     case 'g':
-      return { ...agg, photos: [...agg.photos].sort(byOrderThenId) }
+      return { ...agg, photos: ownPhotos(agg.photos, 'group', agg.group.id) }
     default:
       return agg
   }
@@ -126,6 +140,22 @@ export function aggregatePhotos(agg: Aggregate): Photo[] {
 
 export function aggregatePhotoIds(agg: Aggregate): string[] {
   return aggregatePhotos(agg).map((p) => p.id)
+}
+
+/** 記録の更新日時（同期を始めたときの、それまでの記録の版に使う） */
+export function aggregateTime(agg: Aggregate): string {
+  switch (agg.kind) {
+    case 'm':
+      return agg.memory.updatedAt
+    case 's':
+      return agg.music.updatedAt
+    case 'g':
+      return agg.group.updatedAt
+    case 'f':
+      return agg.folder.updatedAt
+    case 'r':
+      return agg.relation.createdAt
+  }
 }
 
 /** 一覧に出す名前 */

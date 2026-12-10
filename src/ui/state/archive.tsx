@@ -8,6 +8,7 @@ import { db } from '../../db/db'
 import { loadSnapshot } from '../../db/repo'
 import { computeFrames, type FrameLayout } from '../../domain/groupFrames'
 import { computeLayout, type LayoutResult } from '../../domain/layout'
+import { sanitizeSnapshot } from '../../domain/sanitize'
 import { buildRows, type Row } from '../../domain/timelineRows'
 import type { ArchiveSnapshot, Id, Memory, MemoryGroup, MemoryMusic, Music, PeriodGroup, Photo } from '../../domain/types'
 
@@ -42,7 +43,8 @@ function groupBy<T, K>(rows: T[], key: (r: T) => K): Map<K, T[]> {
   return map
 }
 
-export function deriveArchive(snapshot: ArchiveSnapshot): Archive {
+export function deriveArchive(raw: ArchiveSnapshot): Archive {
+  const snapshot = sanitizeSnapshot(raw)
   const songsByMemory = groupBy(
     [...snapshot.memoryMusic].sort((a, b) => a.order - b.order),
     (l) => l.memoryId,

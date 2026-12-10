@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { fakeImage, freshDb, memoryInput, seedArchive } from '../test/fixtures'
 import { deleteTrashEntries } from './trash'
 import {
+  addGroupMembers,
   addPhoto,
   cleanupOrphans,
   deleteGroup,
@@ -13,6 +14,7 @@ import {
   saveDraft,
   saveMemory,
   setLocked,
+  setOwnerPhotos,
   setPlacements,
   unlinkMusic,
 } from './repo'
@@ -129,6 +131,54 @@ describe('表示位置と日付の独立', () => {
     const res = await saveMemory(db, memoryInput({ title: '夏の終わり', date: { start: { p: 'year', y: 2020 } } }), { id: ids.m2 })
     expect(res.positionReset).toBe(true)
     expect((await db.memories.get(ids.m2))!.placement.posKey).toBeNull()
+  })
+
+  it('位置・ロック・曲やグループの関連・写真を変えると、その記録の更新日時が進む', async () => {
+    const db = freshDb()
+    const ids = await seedArchive(db)
+    const old = '2020-01-01T00:00:00.000Z'
+    const reset = async () => {
+      await db.memories.toCollection().modify({ updatedAt: old })
+      await db.music.toCollection().modify({ updatedAt: old })
+    }
+    const updated = async (id: string) => (await db.memories.get(id))!.updatedAt > old
+
+    await reset()
+    const m2 = (await db.memories.get(ids.m2))!
+    await setPlacements(db, [{ id: ids.m2, placement: { ...m2.placement, posKey: 19950 } }])
+    expect(await updated(ids.m2)).toBe(true)
+    expect(await updated(ids.m1)).toBe(false)
+
+    await reset()
+    await setLocked(db, ids.m3, true, 20088.5)
+    expect(await updated(ids.m3)).toBe(true)
+
+    await reset()
+    await linkMusic(db, ids.m3, ids.songB)
+    expect(await updated(ids.m3)).toBe(true)
+    await reset()
+    const link = await db.memoryMusic.where('memoryId').equals(ids.m3).first()
+    await unlinkMusic(db, link!.id)
+    expect(await updated(ids.m3)).toBe(true)
+
+    await reset()
+    await addGroupMembers(db, ids.groupId, [ids.m3])
+    expect(await updated(ids.m3)).toBe(true)
+
+    await reset()
+    await deleteMusic(db, ids.songA)
+    expect(await updated(ids.m1)).toBe(true)
+    expect(await updated(ids.m2)).toBe(true)
+    expect(await updated(ids.m3)).toBe(false)
+
+    await reset()
+    await deleteGroup(db, ids.groupId)
+    expect(await updated(ids.m1)).toBe(true)
+
+    await reset()
+    const photo = await addPhoto(db, 'music', ids.songB, fakeImage(9))
+    await setOwnerPhotos(db, 'music', ids.songB, [photo.id])
+    expect((await db.music.get(ids.songB))!.updatedAt > old).toBe(true)
   })
 
   it('ロックすると自動配置の位置で固定される', async () => {

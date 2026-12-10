@@ -2,6 +2,7 @@
  * データの読み書き。複数のテーブルにまたがる変更は必ず1つのトランザクションで行い、
  * 途中で失敗したときに中途半端な状態が残らないようにする。
  */
+import type { Table } from 'dexie'
 import { allowedInterval, type FuzzyDate, normalizeFuzzyDate } from '../domain/fuzzyDate'
 import type { Grade } from '../domain/grade'
 import { keyRange } from '../domain/layout'
@@ -59,6 +60,15 @@ export async function setSetting(db: ArchiveDB, key: string, value: unknown): Pr
 /** 最後にデータを変更した日時（バックアップの案内に使う） */
 async function markChanged(db: ArchiveDB): Promise<void> {
   await db.settings.put({ key: 'lastChangeAt', value: nowIso() })
+}
+
+/**
+ * 関連・位置・写真などを変えた記録の更新日時を進める（トランザクションの中で呼ぶ）。
+ * 同期を始めるときの版と、バックアップの「新しい方を残す」の判断に使う。
+ */
+async function touch(table: Table<{ id: string; updatedAt: string }, string>, ids: Iterable<string>, now = nowIso()) {
+  const unique = [...new Set(ids)]
+  if (unique.length) await table.where(':id').anyOf(unique).modify({ updatedAt: now })
 }
 
 // ───────────────────────── 思い出 ─────────────────────────
@@ -216,10 +226,11 @@ export async function deleteMemory(db: ArchiveDB, id: string): Promise<void> {
 export async function setPlacements(db: ArchiveDB, updates: PlacementUpdate[]): Promise<void> {
   if (!updates.length) return
   await db.transaction('rw', [db.memories, db.settings], async () => {
+    const now = nowIso()
     for (const u of updates) {
       const m = await db.memories.get(u.id)
       if (!m) throw new Error('移動しようとした記録が見つかりません')
-      await db.memories.put({ ...m, placement: u.placement })
+      await db.memories.put({ ...m, placement: u.placement, updatedAt: now })
     }
     await markChanged(db)
   })
@@ -231,7 +242,7 @@ export async function setLocked(db: ArchiveDB, id: string, locked: boolean, curr
     const m = await db.memories.get(id)
     if (!m) return
     const posKey = locked && m.placement.posKey === null && currentKey !== undefined ? currentKey : m.placement.posKey
-    await db.memories.put({ ...m, placement: { ...m.placement, locked, posKey } })
+    await db.memories.put({ ...m, placement: { ...m.placement, locked, posKey }, updatedAt: nowIso() })
     await markChanged(db)
   })
 }
@@ -363,7 +374,9 @@ export async function addMusicFromSearch(db: ArchiveDB, input: MusicInput): Prom
 export async function deleteMusic(db: ArchiveDB, id: string): Promise<void> {
   await db.transaction('rw', [...db.dataTables, db.photoData, db.settings, db.trash, db.history], async () => {
     await captureTrash(db, aggKey('s', id), 'local')
+    const users = (await db.memoryMusic.where('musicId').equals(id).toArray()).map((l) => l.memoryId)
     await db.memoryMusic.where('musicId').equals(id).delete()
+    await touch(db.memories, users)
     // フォルダからも外す
     const folders = await db.folders.filter((f) => f.musicIds.includes(id)).toArray()
     const now = nowIso()
@@ -391,6 +404,7 @@ export async function linkMusic(db: ArchiveDB, memoryId: string, musicId: string
       order: links.length,
       createdAt: nowIso(),
     })
+    await touch(db.memories, [memoryId])
     added = true
     await markChanged(db)
   })
@@ -399,12 +413,13 @@ export async function linkMusic(db: ArchiveDB, memoryId: string, musicId: string
 
 /** 関連付けだけを解除する（曲と思い出は残る） */
 export async function unlinkMusic(db: ArchiveDB, linkId: string): Promise<void> {
-  await db.transaction('rw', [db.memoryMusic, db.settings], async () => {
+  await db.transaction('rw', [db.memoryMusic, db.memories, db.settings], async () => {
     const link = await db.memoryMusic.get(linkId)
     if (!link) return
     await db.memoryMusic.delete(linkId)
     const rest = (await db.memoryMusic.where('memoryId').equals(link.memoryId).toArray()).sort((a, b) => a.order - b.order)
     await db.memoryMusic.bulkPut(rest.map((l, i) => ({ ...l, order: i })))
+    await touch(db.memories, [link.memoryId])
     await markChanged(db)
   })
 }
@@ -421,7 +436,7 @@ export async function unlinkMusicFromMemories(
 ): Promise<{ removed: MemoryMusic[]; blocked: string[] }> {
   const removed: MemoryMusic[] = []
   const blocked: string[] = []
-  await db.transaction('rw', [db.memoryMusic, db.settings], async () => {
+  await db.transaction('rw', [db.memoryMusic, db.memories, db.settings], async () => {
     for (const memoryId of new Set(memoryIds)) {
       const links = (await db.memoryMusic.where('memoryId').equals(memoryId).toArray()).sort((a, b) => a.order - b.order)
       const link = links.find((l) => l.musicId === musicId)
@@ -434,6 +449,10 @@ export async function unlinkMusicFromMemories(
       await db.memoryMusic.bulkPut(links.filter((l) => l.id !== link.id).map((l, i) => ({ ...l, order: i })))
       removed.push(link)
     }
+    await touch(
+      db.memories,
+      removed.map((l) => l.memoryId),
+    )
     if (removed.length) await markChanged(db)
   })
   return { removed, blocked }
@@ -449,6 +468,7 @@ export async function restoreMusicLinks(db: ArchiveDB, links: MemoryMusic[]): Pr
       if (current.some((l) => l.musicId === link.musicId)) continue
       current.splice(Math.min(link.order, current.length), 0, link)
       await db.memoryMusic.bulkPut(current.map((l, i) => ({ ...l, order: i })))
+      await touch(db.memories, [link.memoryId])
     }
     await markChanged(db)
   })
@@ -612,6 +632,10 @@ async function addMembersInTx(db: ArchiveDB, groupId: string, memoryIds: string[
     toAdd.push({ id: newId(), memoryId, groupId, createdAt: nowIso() })
   })
   await db.memoryGroups.bulkPut(toAdd)
+  await touch(
+    db.memories,
+    toAdd.map((l) => l.memoryId),
+  )
   return toAdd.length
 }
 
@@ -627,8 +651,9 @@ export async function addGroupMembers(db: ArchiveDB, groupId: string, memoryIds:
 
 /** 所属だけを解除する（思い出とグループは残る） */
 export async function removeGroupMember(db: ArchiveDB, groupId: string, memoryId: string): Promise<void> {
-  await db.transaction('rw', [db.memoryGroups, db.settings], async () => {
-    await db.memoryGroups.where('[memoryId+groupId]').equals([memoryId, groupId]).delete()
+  await db.transaction('rw', [db.memoryGroups, db.memories, db.settings], async () => {
+    const removed = await db.memoryGroups.where('[memoryId+groupId]').equals([memoryId, groupId]).delete()
+    if (removed) await touch(db.memories, [memoryId])
     await markChanged(db)
   })
 }
@@ -637,7 +662,9 @@ export async function removeGroupMember(db: ArchiveDB, groupId: string, memoryId
 export async function deleteGroup(db: ArchiveDB, id: string): Promise<void> {
   await db.transaction('rw', [...db.dataTables, db.photoData, db.settings, db.trash, db.history], async () => {
     await captureTrash(db, aggKey('g', id), 'local')
+    const members = (await db.memoryGroups.where('groupId').equals(id).toArray()).map((l) => l.memoryId)
     await db.memoryGroups.where('groupId').equals(id).delete()
+    await touch(db.memories, members)
     const photoIds = (await db.photos.where('[ownerType+ownerId]').equals(['group', id]).toArray()).map((p) => p.id)
     await db.photos.bulkDelete(photoIds)
     await releasePhotoData(db, photoIds)
@@ -688,8 +715,10 @@ export async function setOwnerPhotos(
   ownerId: string,
   photoIds: string[],
 ): Promise<void> {
-  await db.transaction('rw', [db.photos, db.photoData, db.settings, db.trash, db.history], async () => {
+  await db.transaction('rw', [db.photos, db.photoData, db.settings, db.trash, db.history, db.memories, db.music, db.groups], async () => {
     await adoptPhotos(db, ownerType, ownerId, photoIds)
+    const owner = { memory: db.memories, music: db.music, group: db.groups }[ownerType]
+    await touch(owner, [ownerId])
     await markChanged(db)
   })
 }
