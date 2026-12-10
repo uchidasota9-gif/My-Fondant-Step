@@ -44,7 +44,7 @@ const gradeSchema = z.object({
   label: z.string(),
 })
 
-const memorySchema = z.object({
+const memoryFields = {
   id,
   title: z.string(),
   body: z.string(),
@@ -53,15 +53,22 @@ const memorySchema = z.object({
   age: z.string(),
   affiliations: z.array(z.string()),
   place: z.string(),
-  /** 廃止した項目（古いバックアップのみ。復元時に文章へ移す） */
-  situation: z.optional(z.string()),
   placement: z.object({ posKey: z.nullable(z.number()), tieOrder: z.number(), locked: z.boolean() }),
   coverPhotoId: z.nullable(id),
   createdAt: iso,
   updatedAt: iso,
+}
+
+/** 思い出（いまの形。同期で使う） */
+export const memoryRowSchema = z.object(memoryFields)
+
+const memorySchema = z.object({
+  ...memoryFields,
+  /** 廃止した項目（古いバックアップのみ。復元時に文章へ移す） */
+  situation: z.optional(z.string()),
 })
 
-const musicSchema = z.object({
+export const musicSchema = z.object({
   id,
   title: z.string(),
   artist: z.string(),
@@ -75,7 +82,7 @@ const musicSchema = z.object({
   updatedAt: iso,
 })
 
-const groupSchema = z.object({
+export const groupSchema = z.object({
   id,
   name: z.string(),
   description: z.string(),
@@ -86,17 +93,18 @@ const groupSchema = z.object({
   updatedAt: iso,
 })
 
+const memoryMusicFields = { id, memoryId: id, musicId: id, order: z.number(), createdAt: iso }
+
+/** 思い出と曲の関連（いまの形。同期で使う） */
+export const memoryMusicRowSchema = z.object(memoryMusicFields)
+
 const memoryMusicSchema = z.object({
-  id,
-  memoryId: id,
-  musicId: id,
-  order: z.number(),
+  ...memoryMusicFields,
   /** 廃止した項目（古いバックアップのみ。復元時に思い出の文章へ移す） */
   listenedFrom: z.optional(z.nullable(fuzzyDateSchema)),
-  createdAt: iso,
 })
 
-const folderSchema = z.object({
+export const folderSchema = z.object({
   id,
   name: z.string(),
   source: z.enum(['youtube', 'list', 'manual']),
@@ -106,11 +114,11 @@ const folderSchema = z.object({
   updatedAt: iso,
 })
 
-const memoryGroupSchema = z.object({ id, memoryId: id, groupId: id, createdAt: iso })
+export const memoryGroupSchema = z.object({ id, memoryId: id, groupId: id, createdAt: iso })
 
-const relationSchema = z.object({ id, aId: id, bId: id, type: z.enum(['before', 'same']), createdAt: iso })
+export const relationSchema = z.object({ id, aId: id, bId: id, type: z.enum(['before', 'same']), createdAt: iso })
 
-const photoSchema = z.object({
+export const photoSchema = z.object({
   id,
   ownerType: z.enum(['memory', 'group', 'music']),
   ownerId: id,

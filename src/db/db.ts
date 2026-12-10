@@ -19,7 +19,8 @@ import type {
   SettingRow,
 } from '../domain/types'
 
-export const DB_NAME = 'fondant-step'
+/** 試験版（/test/）は公開版と別のデータベースを使う */
+export const DB_NAME = import.meta.env.VITE_DB_NAME?.trim() || 'fondant-step'
 export const SCHEMA_VERSION = 4
 
 /** v1・v2 のテーブルとインデックスの定義 */

@@ -11,18 +11,23 @@ import { db } from './db/db'
 import { cleanupOrphans } from './db/repo'
 import { purgeExpired } from './db/trash'
 import { seasonOfDate } from './domain/fuzzyDate'
+import { syncScheduler } from './sync/runtime'
 import { App } from './ui/App'
 
 // 季節テーマの初期値（設定の読み込み前に色が切り替わるのを防ぐ）
 document.documentElement.dataset.season = seasonOfDate()
 
 // 起動時の点検：途中で中断された復元などで残った不要なデータと、30日を過ぎた
-// 「最近削除した記録」「以前の内容」を掃除する
+// 「最近削除した記録」「以前の内容」を掃除する。そのあとで同期を始める（同期を使っている場合）
 purgeExpired(db)
   .catch(() => 0)
   .then(() => cleanupOrphans(db))
   .catch(() => {
     /* 点検に失敗しても利用は続けられる */
+  })
+  .then(() => syncScheduler.start())
+  .catch(() => {
+    /* 同期を始められなくても、端末内の記録は使える */
   })
 
 createRoot(document.getElementById('root')!).render(
