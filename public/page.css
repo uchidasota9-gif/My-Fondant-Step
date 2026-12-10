@@ -1,0 +1,60 @@
+/* アプリの説明・プライバシーポリシーのページ（アプリ本体とは別の、静的なページ） */
+:root {
+  color-scheme: light;
+  --ink: #1b1b1b;
+  --ink-soft: #3c3c3c;
+  --graphite: #6d6d6d;
+  --hairline: #e6e6e6;
+  --accent: #9c6b43;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #fff;
+  color: var(--ink);
+  font-family: system-ui, -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', sans-serif;
+  font-size: 15px;
+  line-height: 1.9;
+}
+main {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 40px 20px 64px;
+}
+h1 {
+  font-size: 24px;
+  line-height: 1.5;
+  margin: 0 0 8px;
+}
+h2 {
+  font-size: 17px;
+  margin: 36px 0 8px;
+  padding-top: 20px;
+  border-top: 1px solid var(--hairline);
+}
+p,
+ul {
+  margin: 0 0 12px;
+  color: var(--ink-soft);
+}
+li + li {
+  margin-top: 4px;
+}
+a {
+  color: var(--accent);
+}
+.meta {
+  color: var(--graphite);
+  font-size: 13px;
+}
+.button {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fff;
+  text-decoration: none;
+}
