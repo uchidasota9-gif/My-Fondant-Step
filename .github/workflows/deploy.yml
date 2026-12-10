@@ -1,10 +1,17 @@
-# main ブランチに push すると、テストを実行してから GitHub Pages に公開する
+# main ブランチに push すると、テストを実行してから GitHub Pages に公開する。
+# 試験版（sync ブランチ）があれば、それも「/test/」に置く。
+# sync ブランチに push したときは、そのテスト（test-version.yml）が通ったあとで、ここから置き直す
+# （GitHub Pages への公開は main から行う決まりのため）。
 name: Deploy to GitHub Pages
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_run:
+    workflows: [Test version]
+    types: [completed]
+    branches: [sync]
 
 permissions:
   contents: read
@@ -17,9 +24,21 @@ concurrency:
 
 jobs:
   build:
+    # 試験版のテストからは、このリポジトリへの push で、テストが通ったときだけ
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    env:
+      # Google の OAuth クライアント（リポジトリの Variables。なければ同期の項目を出さない）
+      VITE_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+      VITE_GOOGLE_CLIENT_SECRET: ${{ vars.GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -27,6 +46,33 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+      # 試験版：端末内のデータベースとドライブの同期ファイルを公開版と分け、「試験版」と表示する
+      - name: Look for the test version
+        id: test
+        run: |
+          if git ls-remote --exit-code --heads origin sync > /dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.test.outputs.exists == 'true'
+        with:
+          ref: sync
+          path: test-version
+      - name: Build the test version
+        if: steps.test.outputs.exists == 'true'
+        working-directory: test-version
+        env:
+          VITE_DB_NAME: fondant-step-test
+          VITE_SYNC_NS: fs1test
+          VITE_FLAVOR: test
+        run: |
+          npm ci
+          npm run build
+          cp -R dist ../dist/test
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -3,6 +3,14 @@ import { defineConfig, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 /**
+ * 試験版（公開前のブランチを、公開版の「/test/」に置く版）か。
+ * 試験版はアプリ名に「試験版」を付け、ホーム画面に追加しても公開版と見分けられるようにする。
+ */
+const testVersion = process.env.VITE_FLAVOR?.trim() === 'test'
+const APP_NAME = testVersion ? 'Fondant Step 試験版' : 'Fondant Step'
+const SHORT_NAME = testVersion ? 'FS 試験版' : 'Fondant Step'
+
+/**
  * 本番ビルドにだけ Content-Security-Policy を埋め込む。
  * （開発サーバーは HMR のためにインラインスクリプトや WebSocket を使うので対象外）
  * GitHub Pages ではレスポンスヘッダーを設定できないため meta タグで指定する。
@@ -35,19 +43,36 @@ function contentSecurityPolicy(): Plugin {
   }
 }
 
+/** ページの題名と、ホーム画面に追加したときの名前（試験版だけ変える） */
+function appName(): Plugin {
+  return {
+    name: 'fondant-step-app-name',
+    transformIndexHtml(html) {
+      if (!testVersion) return html
+      const title = '<title>Fondant Step</title>'
+      const appleTitle = '<meta name="apple-mobile-web-app-title" content="Fondant Step" />'
+      if (!html.includes(title) || !html.includes(appleTitle)) throw new Error('index.html に試験版の名前を入れられませんでした')
+      return html
+        .replace(title, `<title>${APP_NAME}</title>`)
+        .replace(appleTitle, `<meta name="apple-mobile-web-app-title" content="${SHORT_NAME}" />`)
+    },
+  }
+}
+
 // GitHub Pages の「/リポジトリ名/」配下でも動くよう、相対パスで出力する。
 export default defineConfig({
   base: './',
   plugins: [
     react(),
     contentSecurityPolicy(),
+    appName(),
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,
       includeAssets: ['favicon.svg', 'apple-touch-icon-180x180.png'],
       manifest: {
-        name: 'Fondant Step',
-        short_name: 'Fondant Step',
+        name: APP_NAME,
+        short_name: SHORT_NAME,
         description: '音楽と思い出の時間軸アーカイブ',
         lang: 'ja',
         start_url: './',
@@ -72,6 +97,8 @@ export default defineConfig({
         // 和文書体は文字の範囲ごとに分割された多数のファイルなので、事前には保存しない
         globIgnores: ['**/zen-old-mincho-*'],
         navigateFallback: 'index.html',
+        // 公開版は、同じ場所の「/test/」に置く試験版のページを横取りしない（試験版は自分の仕組みで動く）
+        navigateFallbackDenylist: testVersion ? [] : [/\/test(\/|$)/],
         runtimeCaching: [
           {
             // 実際に使った文字の範囲の書体ファイルだけを、表示したときに端末へ保存する
