@@ -17,6 +17,7 @@ import { Sheet } from '../components/Sheet'
 import { SongEditSheet, SongMenuButton, useDeleteSong } from '../components/SongMenu'
 import { SongPicker } from '../components/SongPicker'
 import { useArtworkColor } from '../hooks/artworkColor'
+import { currentIn, useSplitView } from '../layout/splitView'
 import { type Archive, coverPhotoOf, useArchive } from '../state/archive'
 import f from '../styles/forms.module.css'
 import d from './DetailPage.module.css'
@@ -66,9 +67,10 @@ function FolderCover({ folder, size }: { folder: Folder; size: number }) {
 function SongRow({ archive, music, folder }: { archive: Archive; music: Music; folder?: Folder }) {
   const count = archive.linksByMusic.get(music.id)?.length ?? 0
   const first = firstMemoryDate(archive, music.id)
+  const view = useSplitView()
   return (
     <li className={fo.rowItem}>
-      <Link to={`/songs/${music.id}`} className={s.row}>
+      <Link to={`/songs/${music.id}`} className={s.row} aria-current={currentIn(view, `/songs/${music.id}`)}>
         <Artwork music={music} size={48} />
         <span className={s.rowText}>
           <span className={s.rowTitle}>{music.title}</span>
@@ -89,6 +91,7 @@ export function SongsPage() {
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<Sort>('recent')
   const [picker, setPicker] = useState(false)
+  const view = useSplitView()
   if (!archive) return <p className={s.loading}>読み込んでいます…</p>
   const tokens = normalizeText(q).split(' ').filter(Boolean)
   const count = (m: Music) => archive.linksByMusic.get(m.id)?.length ?? 0
@@ -125,7 +128,7 @@ export function SongsPage() {
           <ul className={fo.strip}>
             {folders.map((folder) => (
               <li key={folder.id}>
-                <Link to={`/songs/folders/${folder.id}`} className={fo.card}>
+                <Link to={`/songs/folders/${folder.id}`} className={fo.card} aria-current={currentIn(view, `/songs/folders/${folder.id}`)}>
                   <FolderCover folder={folder} size={112} />
                   <span className={fo.cardName}>{folder.name}</span>
                   <span className={fo.cardMeta}>{folder.musicIds.length}曲</span>

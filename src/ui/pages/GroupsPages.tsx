@@ -14,6 +14,7 @@ import { PageHeader } from '../components/PageHeader'
 import { MemoryPicker } from '../components/Pickers'
 import { PhotoEditor } from '../components/Photos'
 import { useDraftAutosave } from '../hooks/draft'
+import { currentIn, useShowList, useSplitView } from '../layout/splitView'
 import { useArchive } from '../state/archive'
 import f from '../styles/forms.module.css'
 import d from './DetailPage.module.css'
@@ -34,6 +35,7 @@ const FRAME_HELP: Record<FrameMode, string> = {
 
 export function GroupsPage() {
   const archive = useArchive()
+  const view = useSplitView()
   if (!archive) return <p className={s.loading}>読み込んでいます…</p>
   const groups = [...archive.snapshot.groups].sort((a, b) => {
     const first = (gid: string) => {
@@ -62,7 +64,7 @@ export function GroupsPage() {
             const cover = g.coverPhotoId ? archive.snapshot.photos.find((p) => p.id === g.coverPhotoId) : null
             return (
               <li key={g.id}>
-                <Link to={`/groups/${g.id}`} className={s.row}>
+                <Link to={`/groups/${g.id}`} className={s.row} aria-current={currentIn(view, `/groups/${g.id}`)}>
                   {cover ? <PhotoThumb photo={cover} size={56} /> : <span className={s.groupThumb}>{g.name.slice(0, 1)}</span>}
                   <span className={s.rowText}>
                     <span className={s.rowTitle}>{g.name}</span>
@@ -87,6 +89,8 @@ export function GroupDetailPage() {
   const navigate = useNavigate()
   const { toast, confirm } = useFeedback()
   const [picker, setPicker] = useState(false)
+  const view = useSplitView()
+  const showList = useShowList()
   if (!archive) return <p className={d.loading}>読み込んでいます…</p>
   const group = archive.groupById.get(id)
   if (!group) {
@@ -134,6 +138,12 @@ export function GroupDetailPage() {
           <Link
             to={`/?group=${id}${members[0] ? `&focus=${members[0].id}` : ''}`}
             className={`${f.primary} ${f.small}`}
+            onClick={(e) => {
+              // PC の画面では、このグループを右側に開いたまま、中央に強調表示の年表を出す
+              if (!view.wide) return
+              e.preventDefault()
+              showList(`/?group=${id}${members[0] ? `&focus=${members[0].id}` : ''}`)
+            }}
           >
             タイムラインで見る
           </Link>

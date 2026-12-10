@@ -11,6 +11,7 @@ import { Artwork } from '../components/Media'
 import { PageHeader } from '../components/PageHeader'
 import { Gallery } from '../components/Photos'
 import { useArtworkColor } from '../hooks/artworkColor'
+import { useShowList, useSplitView } from '../layout/splitView'
 import { Sheet } from '../components/Sheet'
 import { SongPicker } from '../components/SongPicker'
 import { useArchive } from '../state/archive'
@@ -25,6 +26,8 @@ export function MemoryDetailPage() {
   const { toast, confirm } = useFeedback()
   const [songPicker, setSongPicker] = useState(false)
   const [groupSheet, setGroupSheet] = useState(false)
+  const view = useSplitView()
+  const showList = useShowList()
   const firstSong = archive?.songsByMemory.get(id)?.[0]
   // 代表曲のジャケットの色で、タイトルと日付を彩る
   const color = useArtworkColor(firstSong ? archive?.musicById.get(firstSong.musicId) : null)
@@ -187,7 +190,20 @@ export function MemoryDetailPage() {
         <section className={s.section}>
           <h2 className={s.sectionTitle}>
             タイムライン上の位置
-            <Link to={`/?focus=${id}`} className={`${f.ghost} ${f.small}`}>
+            <Link
+              to={`/?focus=${id}`}
+              className={`${f.ghost} ${f.small}`}
+              onClick={(e) => {
+                // PC の画面では、この詳細を開いたまま中央の年表を動かす
+                if (!view.wide) return
+                e.preventDefault()
+                if (view.listSection === 'timeline') {
+                  document.querySelector(`[data-memory-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                } else {
+                  showList(`/?focus=${id}`)
+                }
+              }}
+            >
               タイムラインで見る
             </Link>
           </h2>

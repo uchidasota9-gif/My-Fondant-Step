@@ -10,6 +10,19 @@
   background: var(--accent-wash);
 }
 
+/* PC の画面で、右側に開いている思い出 */
+.link[aria-current='page'] {
+  background: var(--fog);
+  border-radius: 10px;
+}
+
+@media (hover: hover) {
+  a.link:not([aria-current='page']):hover {
+    background: #fafafa;
+    border-radius: 10px;
+  }
+}
+
 .link {
   flex: 1;
   min-width: 0;

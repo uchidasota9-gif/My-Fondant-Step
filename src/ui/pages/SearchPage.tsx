@@ -1,6 +1,6 @@
 /** 全文検索と絞り込み（条件は URL に保持する） */
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link } from 'react-router'
 import { SEASON_LABEL, SEASONS, todayPoint } from '../../domain/fuzzyDate'
 import {
   activeFilterCount,
@@ -15,6 +15,7 @@ import {
 } from '../../domain/search'
 import { Artwork } from '../components/Media'
 import { MemoryListItem } from '../components/MemoryListItem'
+import { useListParams } from '../layout/splitView'
 import { useArchive } from '../state/archive'
 import f from '../styles/forms.module.css'
 import s from './SearchPage.module.css'
@@ -68,7 +69,8 @@ function YearMonthInput({ value, onChange, label, years }: { value: YearMonth | 
 
 export function SearchPage() {
   const archive = useArchive()
-  const [params, setParams] = useSearchParams()
+  // PC の画面では、検索結果の詳細を右側に開いたまま検索し直せる
+  const [params, setParams] = useListParams()
   const { query, filters } = paramsToFilters(params)
   const [text, setText] = useState(query)
   const [open, setOpen] = useState(activeFilterCount(filters) > 0)

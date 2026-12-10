@@ -69,3 +69,22 @@
   gap: 8px;
   justify-content: flex-end;
 }
+
+/* PC の画面では、下から出すのではなく画面の中央に出す */
+@media (min-width: 1000px) {
+  .backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+
+  .sheet {
+    max-height: 80vh;
+    border-radius: 18px;
+    padding-bottom: 0;
+    box-shadow: 0 18px 48px rgb(0 0 0 / 0.18);
+  }
+
+  .tall {
+    height: 80vh;
+  }
+}

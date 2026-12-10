@@ -72,6 +72,13 @@
   aspect-ratio: 1;
 }
 
+/* PC の画面（右側の詳細）では、先頭の写真が画面を占めすぎないよう横長に切り抜く（押すと全体を表示） */
+@media (min-width: 1000px) {
+  .galleryHero {
+    aspect-ratio: 16 / 9;
+  }
+}
+
 .galleryImg {
   width: 100%;
   height: 100%;

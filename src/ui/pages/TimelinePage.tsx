@@ -1,6 +1,6 @@
 /** メイン画面：縦型タイムライン */
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { formatFuzzyDate } from '../../domain/fuzzyDate'
 import { type Slot, placementsForDrop, slotItemIndex } from '../../domain/reorder'
 import { yearIndex } from '../../domain/timelineRows'
@@ -9,6 +9,8 @@ import { useFeedback } from '../components/Feedback'
 import { Icon } from '../components/Icon'
 import { Sheet } from '../components/Sheet'
 import { Notices } from '../layout/Notices'
+import { memoryIdOf } from '../layout/panes'
+import { useListParams, useShowList, useSplitView } from '../layout/splitView'
 import { useArchive } from '../state/archive'
 import { useSettings } from '../state/settings'
 import f from '../styles/forms.module.css'
@@ -20,8 +22,9 @@ import s from './TimelinePage.module.css'
 export function TimelinePage() {
   const archive = useArchive()
   const settings = useSettings()
-  const navigate = useNavigate()
-  const [params, setParams] = useSearchParams()
+  // PC の画面で右側に詳細を開いているときは、詳細を開いたまま年表の表示（強調表示など）だけを変える
+  const showList = useShowList()
+  const [params, setParams] = useListParams()
   const { confirm } = useFeedback()
   const change = usePlacementChange()
   const [reorder, setReorder] = useState(false)
@@ -30,14 +33,52 @@ export function TimelinePage() {
   const [undoStack, setUndoStack] = useState<{ label: string; before: { id: Id; placement: import('../../domain/types').Placement }[] }[]>([])
   const groupId = params.get('group')
   const focusId = params.get('focus')
+  const jump = params.get('jump')
   const group = groupId ? archive?.groupById.get(groupId) : null
+  // PC の画面で、右側に開いている思い出
+  const view = useSplitView()
+  const selectedId = view.wide ? memoryIdOf(view.detailPath) : null
 
-  // 指定された記録へスクロール（保存後・グループ表示から）
+  // 指定された記録へスクロール（グループ表示・「タイムラインで見る」から）。
+  // PC の画面では年表が開いたままになるため、同じ指定では一度だけ動かす
+  const focusedFor = useRef<string | null>(null)
   useEffect(() => {
-    if (!focusId || !archive) return
+    if (!focusId || !archive || focusedFor.current === focusId) return
     const el = document.querySelector(`[data-memory-id="${CSS.escape(focusId)}"]`)
-    el?.scrollIntoView({ block: 'center' })
+    if (!el) return
+    el.scrollIntoView({ block: 'center' })
+    focusedFor.current = focusId
   }, [focusId, archive])
+
+  // PC の画面の「年へ移動」（ほかの一覧から来たとき）。移動したら指定を消す
+  useEffect(() => {
+    if (!jump || !archive) return
+    const frame = requestAnimationFrame(() => {
+      if (/^(year|band)-\d+$/.test(jump)) document.getElementById(jump)?.scrollIntoView({ block: 'start' })
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete('jump')
+          return next
+        },
+        { replace: true },
+      )
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [jump, archive, setParams])
+
+  // PC の画面で、右側に開いた思い出が年表の見えない位置にあれば、見える位置まで動かす。
+  // 開いた思い出が変わったときだけ動かす（編集で年表が変わるたびには動かさない）
+  const shownFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!selectedId || !archive || shownFor.current === selectedId) return
+    const el = document.querySelector(`[data-memory-id="${CSS.escape(selectedId)}"]`)
+    if (!el) return
+    shownFor.current = selectedId
+    // 少しでも見えていれば動かさない（年表でカードを押して開いたときに画面が跳ねないように）
+    const rect = el.getBoundingClientRect()
+    if (rect.bottom < 60 || rect.top > window.innerHeight) el.scrollIntoView({ block: 'center' })
+  }, [selectedId, archive])
 
   const members = useMemo(() => {
     if (!archive || !groupId) return []
@@ -146,10 +187,15 @@ export function TimelinePage() {
           <button
             type="button"
             className={`${f.ghost} ${f.small}`}
-            onClick={() => {
-              params.delete('group')
-              setParams(params, { replace: true })
-            }}
+            onClick={() =>
+              setParams(
+                (prev) => {
+                  prev.delete('group')
+                  return prev
+                },
+                { replace: true },
+              )
+            }
             aria-label="強調表示をやめる"
           >
             <Icon name="close" size={16} />
@@ -180,6 +226,7 @@ export function TimelinePage() {
           reorder={reorder}
           highlightGroupId={groupId}
           focusId={focusId}
+          selectedId={selectedId}
           onReorderTap={(id) => setPositionId(id)}
           onDrop={onDrop}
         />
@@ -209,7 +256,7 @@ export function TimelinePage() {
                       const first = archive.layout.order.find((id) =>
                         (archive.membersByGroup.get(g.id) ?? []).some((l) => l.memoryId === id),
                       )
-                      navigate(`/?group=${g.id}${first ? `&focus=${first}` : ''}`)
+                      showList(`/?group=${g.id}${first ? `&focus=${first}` : ''}`)
                     }}
                   >
                     <span>{g.name}</span>

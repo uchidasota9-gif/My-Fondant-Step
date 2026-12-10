@@ -54,7 +54,25 @@
   align-items: center;
   gap: 14px;
   padding: 12px 0;
+  border-radius: 10px;
   text-decoration: none;
+}
+
+/* PC の画面で、右側に開いている項目（文字の位置は変えずに背景だけ左右へ広げる） */
+.row[aria-current='page'] {
+  background: var(--fog);
+  margin: 0 -10px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+@media (hover: hover) {
+  .row:not([aria-current='page']):hover {
+    background: #fafafa;
+    margin: 0 -10px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
 }
 
 .rowText {

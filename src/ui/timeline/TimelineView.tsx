@@ -61,11 +61,13 @@ export interface TimelineViewProps {
   reorder: boolean
   highlightGroupId: Id | null
   focusId: Id | null
+  /** PC の画面で、右側に開いている思い出 */
+  selectedId?: Id | null
   onReorderTap: (id: Id) => void
   onDrop: (id: Id, slot: Slot) => void
 }
 
-export function TimelineView({ archive, reorder, highlightGroupId, focusId, onReorderTap, onDrop }: TimelineViewProps) {
+export function TimelineView({ archive, reorder, highlightGroupId, focusId, selectedId = null, onReorderTap, onDrop }: TimelineViewProps) {
   const container = useRef<HTMLDivElement>(null)
   const drag = useReorderDrag({ archive, container, enabled: reorder, onDrop })
   const tree = buildTree(archive.rows, archive.frames.frames)
@@ -120,6 +122,7 @@ export function TimelineView({ archive, reorder, highlightGroupId, focusId, onRe
           reorder={reorder}
           dimmed={highlighted ? !highlighted.has(row.id) : false}
           focused={focusId === row.id}
+          selected={selectedId === row.id}
           labels={archive.frames.labels.get(row.id) ?? []}
           onReorderTap={onReorderTap}
           startDrag={drag.start}
@@ -160,6 +163,7 @@ const MemoryRow = memo(function MemoryRow({
   reorder,
   dimmed,
   focused,
+  selected,
   labels,
   onReorderTap,
   startDrag,
@@ -170,6 +174,7 @@ const MemoryRow = memo(function MemoryRow({
   reorder: boolean
   dimmed: boolean
   focused: boolean
+  selected: boolean
   labels: Id[]
   onReorderTap: (id: Id) => void
   startDrag: (e: React.PointerEvent<HTMLElement>, id: Id) => void
@@ -269,7 +274,7 @@ const MemoryRow = memo(function MemoryRow({
           {content}
         </button>
       ) : (
-        <Link to={`/memory/${row.id}`} className={s.cardBody}>
+        <Link to={`/memory/${row.id}`} className={s.cardBody} aria-current={selected ? 'page' : undefined}>
           {content}
         </Link>
       )}

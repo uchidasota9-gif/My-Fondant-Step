@@ -1,6 +1,7 @@
 /** 一覧用のコンパクトな思い出の行（検索結果・グループ・曲のページで使う） */
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
+import { currentIn, useSplitView } from '../layout/splitView'
 import { formatFuzzyDate } from '../../domain/fuzzyDate'
 import type { Memory } from '../../domain/types'
 import { coverPhotoOf, useArchive } from '../state/archive'
@@ -24,6 +25,7 @@ export function MemoryListItem({
   disabled?: boolean
 }) {
   const archive = useArchive()
+  const view = useSplitView()
   if (!archive) return null
   const firstSong = archive.songsByMemory.get(memory.id)?.[0]
   const music = firstSong ? archive.musicById.get(firstSong.musicId) : null
@@ -54,7 +56,7 @@ export function MemoryListItem({
           {body}
         </button>
       ) : (
-        <Link to={`/memory/${memory.id}`} className={s.link}>
+        <Link to={`/memory/${memory.id}`} className={s.link} aria-current={currentIn(view, `/memory/${memory.id}`)}>
           {body}
         </Link>
       )}

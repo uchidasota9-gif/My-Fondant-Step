@@ -39,6 +39,15 @@
   text-decoration: none;
 }
 
+/* PC の画面で、右側に開いているフォルダ */
+.card[aria-current='page'] > :first-child {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.card[aria-current='page'] .cardName {
+  font-weight: 700;
+}
+
 .cardName {
   font-family: var(--font-serif);
   font-size: 14px;
@@ -86,6 +95,17 @@
 .rowItem > a {
   flex: 1;
   min-width: 0;
+}
+
+/* 右の ≡ ボタンに背景が重ならないよう、選択・ホバー時の背景は左側だけ広げる */
+.rowItem > a[aria-current='page'] {
+  margin-right: 0;
+}
+
+@media (hover: hover) {
+  .rowItem > a:not([aria-current='page']):hover {
+    margin-right: 0;
+  }
 }
 
 .header {

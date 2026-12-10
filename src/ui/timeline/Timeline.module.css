@@ -261,6 +261,17 @@
   color: inherit;
 }
 
+/* PC の画面で、右側に開いている思い出 */
+.cardBody[aria-current='page'] {
+  box-shadow: 0 0 0 2px var(--c-tone);
+}
+
+@media (hover: hover) {
+  .cardBody:not([aria-current='page']):hover {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-tone) 40%, transparent);
+  }
+}
+
 /* つかんでいるカード（ghost）の日付 */
 .dateLabel {
   display: flex;
