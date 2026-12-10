@@ -19,6 +19,7 @@ const paths = {
   menu: 'M4 7h16M4 12h16M4 17h16',
   folder: 'M3.5 6.5h6l2 2h9v10h-17z',
   check: 'M5 12.5l4.5 4.5L19 7.5',
+  cloud: 'M6.5 18.5h11a3.5 3.5 0 0 0 .4-6.98A5.5 5.5 0 0 0 7.3 10.1a4.2 4.2 0 0 0-.8 8.4Z',
 } as const
 
 export type IconName = keyof typeof paths

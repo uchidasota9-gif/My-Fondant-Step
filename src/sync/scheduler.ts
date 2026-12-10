@@ -38,6 +38,8 @@ export class SyncScheduler {
   private again = false
   private failures = 0
   private started = false
+  /** 同期と同時に行えない操作の最中（runExclusive） */
+  private paused = 0
   private readonly cleanups: (() => void)[] = []
 
   constructor(engine: SyncEngine, db: ArchiveDB) {
@@ -127,6 +129,33 @@ export class SyncScheduler {
     }, delay)
   }
 
+  private lockName() {
+    return `fondant-step-sync:${this.engine.config.ns}`
+  }
+
+  /**
+   * 同期と同時に行えない操作（同期をやめる・やり直すなど）を行う。
+   * 実行中の同期は区切りのよいところでやめ、終わるまで新しい同期を始めない。
+   * ほかのタブ・ウィンドウが同期していれば、終わるのを待つ（待つときは onWait で知らせる）。
+   */
+  async runExclusive<T>(fn: () => Promise<T>, onWait?: () => void): Promise<T> {
+    this.paused++
+    this.engine.holdCycles()
+    try {
+      const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
+      if (!locks) return await fn()
+      const first = await locks.request(this.lockName(), { ifAvailable: true }, async (lock) =>
+        lock ? { value: await fn() } : null,
+      )
+      if (first) return first.value
+      onWait?.()
+      return await locks.request(this.lockName(), async () => fn())
+    } finally {
+      this.paused--
+      if (!this.paused) this.engine.allowCycles()
+    }
+  }
+
   /** 今すぐ同期する（「今すぐ同期」ボタン） */
   async syncNow(): Promise<void> {
     this.failures = 0
@@ -148,6 +177,7 @@ export class SyncScheduler {
   }
 
   private async run(pull: boolean) {
+    if (this.paused) return
     if (this.running) {
       this.again = true
       return
@@ -155,7 +185,7 @@ export class SyncScheduler {
     if (!(await this.engine.isEnabled())) return
     this.running = true
     try {
-      const result = await withLock(`fondant-step-sync:${this.engine.config.ns}`, () => this.engine.cycle({ pull }))
+      const result = await withLock(this.lockName(), () => this.engine.cycle({ pull }))
       if (result === 'busy') {
         // ほかのタブ・ウィンドウが同期している
         this.request(10_000)

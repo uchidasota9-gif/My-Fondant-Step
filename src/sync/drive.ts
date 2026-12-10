@@ -42,11 +42,19 @@ export class DriveError extends Error {
   get quotaExceeded() {
     return this.reason === 'storageQuotaExceeded' || this.reason === 'quotaExceeded'
   }
+  /** Google Cloud でこの API が有効になっていない */
+  get apiDisabled() {
+    return this.reason === 'accessNotConfigured' || /has not been used in project|is disabled/i.test(this.message)
+  }
   /** 時間をおけば成功するかもしれない */
   get retryable() {
     return this.status >= 500 || this.status === 429 || /rateLimitExceeded/i.test(this.reason)
   }
 }
+
+/** Google Cloud で Google Drive API が有効になっていないときの説明 */
+export const API_DISABLED_MESSAGE =
+  'Google Cloud で「Google Drive API」が有効になっていません。Google Cloud のコンソールで有効にしてから、もう一度お試しください'
 
 /** 通信できなかった（オフラインなど） */
 export class NetworkError extends Error {

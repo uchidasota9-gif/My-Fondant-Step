@@ -24,9 +24,10 @@ import type {
   PhotoOwnerType,
   RelationType,
 } from '../domain/types'
-import { aggKey } from './aggregates'
+import { contentHash } from '../domain/hash'
+import { aggKey, aggregateTables, type GroupAgg, type MemoryAgg, readAggregate } from './aggregates'
 import { type ArchiveDB, newId, nowIso } from './db'
-import { captureTrash, releasePhotoData, retainedPhotoIds } from './trash'
+import { captureHistory, captureTrash, releasePhotoData, retainedPhotoIds } from './trash'
 
 // ───────────────────────── 読み込み ─────────────────────────
 
@@ -95,6 +96,75 @@ export interface SaveMemoryOptions {
   draftId?: string
   /** 日付の変更で成り立たなくなり、ユーザーが削除を承認した前後関係 */
   removeRelationIds?: string[]
+  /**
+   * 保存の直前に比べた、いまの記録の内容のハッシュ（editInputHash）。
+   * 比べたあとに記録が変わっていたら保存せず EditChangedError にする（もう一度比べ直すため）
+   */
+  expectHash?: string
+  /** ほかでの変更を上書きする：いまの内容を「以前の内容」に残してから保存する */
+  overwrite?: boolean
+}
+
+/** 編集画面で比べたあとに、記録が変わった（もう一度比べ直す） */
+export class EditChangedError extends Error {
+  constructor() {
+    super('保存の直前に、ほかの端末（または別の画面）で記録が変わりました')
+    this.name = 'EditChangedError'
+  }
+}
+
+/** 編集画面の項目の形にした、いまの思い出 */
+export function memoryInputOf(agg: MemoryAgg): MemoryInput {
+  const m = agg.memory
+  return {
+    title: m.title,
+    body: m.body,
+    date: m.date,
+    grade: m.grade,
+    age: m.age,
+    affiliations: m.affiliations,
+    place: m.place,
+    songs: agg.songs.map((l) => ({ musicId: l.musicId })),
+    groupIds: agg.groups.map((l) => l.groupId),
+    photoIds: agg.photos.map((p) => p.id),
+    coverPhotoId: m.coverPhotoId,
+  }
+}
+
+/** 編集画面の項目の形にした、いまのグループ */
+export function groupInputOf(agg: GroupAgg): GroupInput {
+  const g = agg.group
+  return { name: g.name, description: g.description, date: g.date, frameMode: g.frameMode, photoIds: g.coverPhotoId ? [g.coverPhotoId] : [] }
+}
+
+/** 比べるためのハッシュ */
+export function editInputHash(input: MemoryInput | GroupInput | null): string {
+  return contentHash(input)
+}
+
+async function readInputInTx(db: ArchiveDB, kind: 'm' | 'g', id: string): Promise<MemoryInput | GroupInput | null> {
+  const agg = await readAggregate(db, aggKey(kind, id))
+  if (agg?.kind === 'm') return memoryInputOf(agg)
+  if (agg?.kind === 'g') return groupInputOf(agg)
+  return null
+}
+
+/** いまの思い出を、編集画面の項目の形で読む（なければ null） */
+export async function readMemoryInput(db: ArchiveDB, id: string): Promise<MemoryInput | null> {
+  return db.transaction('r', aggregateTables(db), async () => (await readInputInTx(db, 'm', id)) as MemoryInput | null)
+}
+
+/** いまのグループを、編集画面の項目の形で読む（なければ null） */
+export async function readGroupInput(db: ArchiveDB, id: string): Promise<GroupInput | null> {
+  return db.transaction('r', aggregateTables(db), async () => (await readInputInTx(db, 'g', id)) as GroupInput | null)
+}
+
+/** 保存の直前の確認と、上書きする内容を以前の内容に残す（トランザクションの中で呼ぶ） */
+async function guardEdit(db: ArchiveDB, kind: 'm' | 'g', id: string, opts: { expectHash?: string; overwrite?: boolean }, now: string) {
+  if (opts.expectHash !== undefined && editInputHash(await readInputInTx(db, kind, id)) !== opts.expectHash) {
+    throw new EditChangedError()
+  }
+  if (opts.overwrite) await captureHistory(db, aggKey(kind, id), 'overwrite', now)
 }
 
 export async function saveMemory(
@@ -108,6 +178,7 @@ export async function saveMemory(
   await db.transaction('rw', [...db.dataTables, db.photoData, db.drafts, db.settings, db.trash, db.history], async () => {
     const existing = opts.id ? await db.memories.get(opts.id) : undefined
     if (opts.id && !existing) throw new Error('編集中の思い出が見つかりません（削除された可能性があります）')
+    if (opts.id) await guardEdit(db, 'm', opts.id, opts, now)
     const date = normalizeFuzzyDate(input.date)
     let placement = existing?.placement
     if (!placement) {
@@ -207,10 +278,10 @@ async function adoptPhotos(
   return keep.map((p) => p.id)
 }
 
-/** 思い出を削除する（写真・前後関係とともに、最近削除した記録に30日間残す） */
-export async function deleteMemory(db: ArchiveDB, id: string): Promise<void> {
-  await db.transaction('rw', [...db.dataTables, db.photoData, db.settings, db.trash, db.history], async () => {
-    await captureTrash(db, aggKey('m', id), 'local')
+/** 思い出を削除する（写真・前後関係とともに、最近削除した記録に30日間残す）。最近削除した記録の ID を返す */
+export async function deleteMemory(db: ArchiveDB, id: string): Promise<string | null> {
+  return db.transaction('rw', [...db.dataTables, db.photoData, db.settings, db.trash, db.history], async () => {
+    const entry = await captureTrash(db, aggKey('m', id), 'local')
     await db.memoryMusic.where('memoryId').equals(id).delete()
     await db.memoryGroups.where('memoryId').equals(id).delete()
     await db.relations.where('aId').equals(id).delete()
@@ -220,6 +291,7 @@ export async function deleteMemory(db: ArchiveDB, id: string): Promise<void> {
     await releasePhotoData(db, photoIds)
     await db.memories.delete(id)
     await markChanged(db)
+    return entry?.id ?? null
   })
 }
 
@@ -370,10 +442,10 @@ export async function addMusicFromSearch(db: ArchiveDB, input: MusicInput): Prom
   return { id: await saveMusic(db, input), existed: false }
 }
 
-/** 曲をアプリから削除する（使われていた思い出・フォルダの情報とともに、最近削除した記録に30日間残す） */
-export async function deleteMusic(db: ArchiveDB, id: string): Promise<void> {
-  await db.transaction('rw', [...db.dataTables, db.photoData, db.settings, db.trash, db.history], async () => {
-    await captureTrash(db, aggKey('s', id), 'local')
+/** 曲をアプリから削除する（使われていた思い出・フォルダの情報とともに、最近削除した記録に30日間残す）。最近削除した記録の ID を返す */
+export async function deleteMusic(db: ArchiveDB, id: string): Promise<string | null> {
+  return db.transaction('rw', [...db.dataTables, db.photoData, db.settings, db.trash, db.history], async () => {
+    const entry = await captureTrash(db, aggKey('s', id), 'local')
     const users = (await db.memoryMusic.where('musicId').equals(id).toArray()).map((l) => l.memoryId)
     await db.memoryMusic.where('musicId').equals(id).delete()
     await touch(db.memories, users)
@@ -386,6 +458,7 @@ export async function deleteMusic(db: ArchiveDB, id: string): Promise<void> {
     await releasePhotoData(db, photoIds)
     await db.music.delete(id)
     await markChanged(db)
+    return entry?.id ?? null
   })
 }
 
@@ -538,12 +611,13 @@ export async function renameFolder(db: ArchiveDB, id: string, name: string): Pro
   })
 }
 
-/** フォルダだけを削除する（中の曲は残る。フォルダは最近削除した記録に30日間残す） */
-export async function deleteFolder(db: ArchiveDB, id: string): Promise<void> {
-  await db.transaction('rw', [db.folders, db.settings, db.trash], async () => {
-    await captureTrash(db, aggKey('f', id), 'local')
+/** フォルダだけを削除する（中の曲は残る。フォルダは最近削除した記録に30日間残す）。最近削除した記録の ID を返す */
+export async function deleteFolder(db: ArchiveDB, id: string): Promise<string | null> {
+  return db.transaction('rw', [db.folders, db.settings, db.trash], async () => {
+    const entry = await captureTrash(db, aggKey('f', id), 'local')
     await db.folders.delete(id)
     await markChanged(db)
+    return entry?.id ?? null
   })
 }
 
@@ -596,13 +670,14 @@ export interface GroupInput {
 export async function saveGroup(
   db: ArchiveDB,
   input: GroupInput,
-  opts: { id?: string; draftId?: string; memberIds?: string[] } = {},
+  opts: { id?: string; draftId?: string; memberIds?: string[]; expectHash?: string; overwrite?: boolean } = {},
 ): Promise<string> {
   const id = opts.id ?? newId()
   const now = nowIso()
   await db.transaction('rw', [...db.dataTables, db.photoData, db.drafts, db.settings, db.trash, db.history], async () => {
     const existing = opts.id ? await db.groups.get(opts.id) : undefined
-    if (opts.id && !existing) throw new Error('グループが見つかりません')
+    if (opts.id && !existing) throw new Error('グループが見つかりません（削除された可能性があります）')
+    if (opts.id) await guardEdit(db, 'g', opts.id, opts, now)
     const keptPhotoIds = await adoptPhotos(db, 'group', id, input.photoIds.slice(0, 1), opts.draftId)
     const group: PeriodGroup = {
       id,
@@ -658,10 +733,10 @@ export async function removeGroupMember(db: ArchiveDB, groupId: string, memoryId
   })
 }
 
-/** 期間グループを削除する（思い出は残る。グループは所属とともに最近削除した記録に30日間残す） */
-export async function deleteGroup(db: ArchiveDB, id: string): Promise<void> {
-  await db.transaction('rw', [...db.dataTables, db.photoData, db.settings, db.trash, db.history], async () => {
-    await captureTrash(db, aggKey('g', id), 'local')
+/** 期間グループを削除する（思い出は残る。グループは所属とともに最近削除した記録に30日間残す）。最近削除した記録の ID を返す */
+export async function deleteGroup(db: ArchiveDB, id: string): Promise<string | null> {
+  return db.transaction('rw', [...db.dataTables, db.photoData, db.settings, db.trash, db.history], async () => {
+    const entry = await captureTrash(db, aggKey('g', id), 'local')
     const members = (await db.memoryGroups.where('groupId').equals(id).toArray()).map((l) => l.memoryId)
     await db.memoryGroups.where('groupId').equals(id).delete()
     await touch(db.memories, members)
@@ -670,6 +745,7 @@ export async function deleteGroup(db: ArchiveDB, id: string): Promise<void> {
     await releasePhotoData(db, photoIds)
     await db.groups.delete(id)
     await markChanged(db)
+    return entry?.id ?? null
   })
 }
 

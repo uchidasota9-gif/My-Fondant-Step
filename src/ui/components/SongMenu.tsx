@@ -22,6 +22,8 @@ import { formatFuzzyDate } from '../../domain/fuzzyDate'
 import { isRoughReleaseDate, releaseDay } from '../../domain/releaseDate'
 import type { Folder, Music } from '../../domain/types'
 import { useArchive } from '../state/archive'
+import { useDeletedToast } from '../hooks/undoDelete'
+import { deletionNote, useSyncLinked } from '../state/sync'
 import f from '../styles/forms.module.css'
 import { useFeedback } from './Feedback'
 import { Icon } from './Icon'
@@ -118,7 +120,9 @@ export function SongMenuButton({
 /** 曲をアプリから削除する（確認つき）。削除したら true */
 export function useDeleteSong() {
   const archive = useArchive()
-  const { toast, confirm } = useFeedback()
+  const { confirm } = useFeedback()
+  const linked = useSyncLinked()
+  const deletedToast = useDeletedToast()
   return async (music: Music): Promise<boolean> => {
     const links = archive?.linksByMusic.get(music.id) ?? []
     // この曲だけが関連付けられている思い出は「曲未設定」になる
@@ -135,14 +139,15 @@ export function useDeleteSong() {
               このうち{onlySong}件は、ほかに曲がないため「曲未設定」になります。編集するときに別の曲を選んでください。
             </p>
           )}
+          <p>{deletionNote(linked)}</p>
         </>
       ),
       confirmLabel: '削除する',
       danger: true,
     })
     if (!ok) return false
-    await deleteMusic(db, music.id)
-    toast({ message: '曲を削除しました' })
+    const trashId = await deleteMusic(db, music.id)
+    deletedToast('曲を削除しました', trashId)
     return true
   }
 }

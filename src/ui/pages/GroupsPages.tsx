@@ -1,8 +1,18 @@
 /** 期間グループの一覧・詳細・作成と編集 */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { db } from '../../db/db'
-import { addGroupMembers, deleteGroup, discardDraft, getDraft, removeGroupMember, saveGroup } from '../../db/repo'
+import {
+  addGroupMembers,
+  deleteGroup,
+  discardDraft,
+  EditChangedError,
+  editInputHash,
+  getDraft,
+  readGroupInput,
+  removeGroupMember,
+  saveGroup,
+} from '../../db/repo'
 import { formatFuzzyDate, type FuzzyDate, validateFuzzyDate } from '../../domain/fuzzyDate'
 import type { FrameMode } from '../../domain/types'
 import { useFeedback } from '../components/Feedback'
@@ -14,8 +24,11 @@ import { PageHeader } from '../components/PageHeader'
 import { MemoryPicker } from '../components/Pickers'
 import { PhotoEditor } from '../components/Photos'
 import { useDraftAutosave } from '../hooks/draft'
+import { useEditCheck } from '../hooks/editGuard'
 import { currentIn, useShowList, useSplitView } from '../layout/splitView'
 import { useArchive } from '../state/archive'
+import { useDeletedToast } from '../hooks/undoDelete'
+import { deletionNote, useSyncLinked } from '../state/sync'
 import f from '../styles/forms.module.css'
 import d from './DetailPage.module.css'
 import e from './EditPage.module.css'
@@ -88,6 +101,8 @@ export function GroupDetailPage() {
   const archive = useArchive()
   const navigate = useNavigate()
   const { toast, confirm } = useFeedback()
+  const linked = useSyncLinked()
+  const deletedToast = useDeletedToast()
   const [picker, setPicker] = useState(false)
   const view = useSplitView()
   const showList = useShowList()
@@ -108,13 +123,18 @@ export function GroupDetailPage() {
   const remove = async () => {
     const ok = await confirm({
       title: `「${group.name}」を削除しますか？`,
-      message: `グループと写真が削除されます。所属していた思い出${members.length}件は削除されません。`,
+      message: (
+        <>
+          <p>グループと写真が削除されます。所属していた思い出{members.length}件は削除されません。</p>
+          <p>{deletionNote(linked)}</p>
+        </>
+      ),
       confirmLabel: '削除する',
       danger: true,
     })
     if (!ok) return
-    await deleteGroup(db, id)
-    toast({ message: 'グループを削除しました' })
+    const trashId = await deleteGroup(db, id)
+    deletedToast('グループを削除しました', trashId)
     navigate('/groups', { replace: true })
   }
 
@@ -210,6 +230,18 @@ interface GroupForm {
   photoIds: string[]
 }
 
+/** 上書きの確認で比べる項目と、その名前 */
+const GROUP_FIELD_LABELS: { [K in keyof GroupForm]: string } = {
+  name: 'グループ名',
+  description: '説明',
+  date: '期間',
+  frameMode: 'タイムラインでの表示',
+  photoIds: '写真',
+}
+
+/** 下書きに一緒に残す、編集を始めたときの内容 */
+type GroupDraft = GroupForm & { editBase?: GroupForm }
+
 export function GroupEditPage() {
   const { id } = useParams()
   const archive = useArchive()
@@ -217,6 +249,8 @@ export function GroupEditPage() {
   const { toast, confirm } = useFeedback()
   const draftId = id ? `group:edit:${id}` : 'group:new'
   const [form, setForm] = useState<GroupForm | null>(null)
+  /** 編集を始めたときの内容（保存の前に、ほかの端末での変更と比べる） */
+  const [base, setBase] = useState<GroupForm | null>(null)
   const [dirty, setDirty] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -226,29 +260,37 @@ export function GroupEditPage() {
   useEffect(() => {
     if (!archive || initialized.current || (id && !group)) return
     initialized.current = true
-    const base: GroupForm = group
+    const start: GroupForm = group
       ? { name: group.name, description: group.description, date: group.date, frameMode: group.frameMode, photoIds: group.coverPhotoId ? [group.coverPhotoId] : [] }
       : { name: '', description: '', date: null, frameMode: 'auto', photoIds: [] }
     getDraft(db, draftId).then((draft) => {
       if (draft) {
-        const payload = draft.payload as GroupForm
+        const { editBase, ...payload } = draft.payload as GroupDraft
         const photoIds = new Set(archive.snapshot.photos.map((p) => p.id))
         setForm({ ...payload, photoIds: payload.photoIds.filter((p) => photoIds.has(p)) })
+        // 下書きを作ったときの内容と比べる（以前の版の下書きにはないので、いまの内容と比べる）
+        setBase(group ? (editBase ?? start) : null)
         setDirty(true)
         toast({ message: '入力途中の内容を復元しました' })
-      } else setForm(base)
+      } else {
+        setForm(start)
+        setBase(group ? start : null)
+      }
     })
   }, [archive, id, group, draftId, toast])
 
-  const autosave = useDraftAutosave({ draftId, kind: 'group', value: form, dirty })
+  // 下書きの自動保存。編集を始めたときの内容も一緒に残す
+  const draftValue = useMemo<GroupDraft | null>(() => (form ? { ...form, editBase: base ?? undefined } : null), [form, base])
+  const autosave = useDraftAutosave({ draftId, kind: 'group', value: draftValue, dirty })
   const stopAutosave = autosave.stop
+  const checkEdit = useEditCheck()
 
   if (!archive) return <p className={e.loading}>読み込んでいます…</p>
   if (id && !group) {
     return (
       <div>
         <PageHeader fallback="/groups" />
-        <p className={e.loading}>このグループは見つかりません。</p>
+        <p className={e.loading}>このグループは見つかりません（削除された可能性があります。設定の「最近削除した記録」から戻せます）。</p>
       </div>
     )
   }
@@ -258,21 +300,55 @@ export function GroupEditPage() {
     setDirty(true)
   }
 
-  const submit = async () => {
+  const submit = async (attempt = 0): Promise<void> => {
     if (!form.name.trim()) return setError('グループ名を入力してください')
     if (form.date) {
       const err = validateFuzzyDate(form.date)
       if (err) return setError(`期間：${err}`)
     }
     setError(null)
+    // 編集を始めたあとに、ほかの端末（または別の画面）で変わっていないか比べる
+    let input: GroupForm = form
+    let guard: { expectHash?: string; overwrite?: boolean } = {}
+    let mergedElsewhere = false
+    if (id) {
+      const current = await readGroupInput(db, id)
+      if (!current) {
+        toast({
+          message: 'このグループは削除されています（設定の「最近削除した記録」から戻せます）。入力内容は下書きに残っています',
+          tone: 'error',
+        })
+        return
+      }
+      if (base) {
+        const photoIds = new Set(archive.snapshot.photos.map((p) => p.id))
+        const checked = await checkEdit({
+          what: 'グループ',
+          base,
+          current,
+          mine: form,
+          labels: GROUP_FIELD_LABELS,
+          normalize: (x) => ({ ...x, photoIds: x.photoIds.filter((p) => photoIds.has(p)).slice(0, 1) }),
+        })
+        if (!checked) return
+        input = checked.input
+        guard = { expectHash: editInputHash(current), overwrite: checked.overwrite }
+        mergedElsewhere = checked.mergedElsewhere
+      }
+    }
     setSaving(true)
     stopAutosave()
     try {
-      const savedId = await saveGroup(db, form, { id, draftId })
-      toast({ message: '保存しました' })
+      const savedId = await saveGroup(db, input, { id, draftId, ...guard })
+      toast({ message: mergedElsewhere ? '保存しました（ほかの端末での変更も合わせました）' : '保存しました' })
       navigate(`/groups/${savedId}`, { replace: true })
     } catch (err) {
       autosave.resume()
+      if (err instanceof EditChangedError && attempt < 2) {
+        // 比べたあとに変わった：もう一度比べ直す
+        setSaving(false)
+        return submit(attempt + 1)
+      }
       toast({ message: `保存できませんでした：${(err as Error).message}`, tone: 'error' })
     } finally {
       setSaving(false)

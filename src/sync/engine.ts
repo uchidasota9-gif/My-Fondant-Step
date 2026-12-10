@@ -23,7 +23,7 @@ import {
   type VaultFile,
   WrongPassphraseError,
 } from './crypto'
-import { AuthError, type DriveApi, DriveError, type DriveFile, googleDrive, NetworkError } from './drive'
+import { API_DISABLED_MESSAGE, AuthError, type DriveApi, DriveError, type DriveFile, googleDrive, NetworkError } from './drive'
 import {
   deviceLabel,
   openPhoto,
@@ -129,7 +129,7 @@ export interface RemoteRecord {
   newer?: boolean
 }
 
-interface PushState {
+export interface PushState {
   vaultId: string
   fileId: string | null
   /** 送った内容の版の要約 */
@@ -137,6 +137,14 @@ interface PushState {
   /** 送った同期ファイルが参照している写真 */
   photoIds: string[]
   at: string
+}
+
+/** 同期を途中でやめた（同期をやめる・やり直すとき） */
+export class SyncAbortedError extends Error {
+  constructor() {
+    super('同期を途中でやめました')
+    this.name = 'SyncAbortedError'
+  }
 }
 
 const DAY = 86_400_000
@@ -171,6 +179,8 @@ export class SyncEngine {
   private photosVerified = false
   /** データのない写真を、最後にドライブから取り直そうとした時刻 */
   private lastRepairAt = 0
+  /** 実行中の同期を、区切りのよいところでやめる */
+  private aborting = false
   private status: SyncStatus = { phase: 'off', email: null, lastSyncAt: null, progress: null, message: null }
   private readonly listeners = new Set<(s: SyncStatus) => void>()
 
@@ -205,6 +215,19 @@ export class SyncEngine {
   subscribe(listener: (s: SyncStatus) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  /** 実行中の同期を区切りのよいところでやめ、allowCycles() を呼ぶまで新しい同期を始めない */
+  holdCycles() {
+    this.aborting = true
+  }
+
+  allowCycles() {
+    this.aborting = false
+  }
+
+  private checkAbort() {
+    if (this.aborting) throw new SyncAbortedError()
   }
 
   private setStatus(patch: Partial<SyncStatus>) {
@@ -292,7 +315,14 @@ export class SyncEngine {
     await ensureDeviceId(this.db)
     await this.put('auth', { refreshToken: tokens.refreshToken, email: tokens.email, linkedAt: this.nowIso() } satisfies AuthState)
     this.token = { value: tokens.accessToken, expiresAt: tokens.expiresAt }
-    const found = await this.findVault()
+    let found: { file: DriveFile; vault: VaultFile } | null
+    try {
+      found = await this.findVault()
+    } catch {
+      // つながりは保存した。ドライブを確かめられなかったので、合言葉を入れるときに改めて確かめる
+      this.setStatus({ phase: 'needs-passphrase', email: tokens.email, message: null })
+      return 'unlock'
+    }
     const vault = await this.get<VaultState>('vault')
     if (found && vault && found.vault.vaultId === vault.vaultId) {
       // つなぎ直し（同じ同期）：合言葉は不要
@@ -419,7 +449,7 @@ export class SyncEngine {
       }
     }
     if (auth) await revokeToken(auth.refreshToken, this.fetchImpl)
-    await this.db.syncState.bulkDelete(['auth', 'vault', 'remote', 'push', 'enabled', 'status', 'gcAt'])
+    await this.db.syncState.bulkDelete(['auth', 'vault', 'remote', 'push', 'enabled', 'status', 'gcAt', 'linking'])
     this.token = null
     this.photosVerified = false
     this.setStatus({ phase: 'off', email: null, progress: null, message: null })
@@ -433,7 +463,7 @@ export class SyncEngine {
    */
   async cycle(options: { pull?: boolean } = {}): Promise<CycleResult> {
     const pull = options.pull ?? true
-    if (this.status.phase === 'unavailable') return { ok: false }
+    if (this.status.phase === 'unavailable' || this.aborting) return { ok: false }
     const [auth, vault, enabled] = await Promise.all([
       this.get<AuthState>('auth'),
       this.get<VaultState>('vault'),
@@ -468,13 +498,16 @@ export class SyncEngine {
       let pulled: ApplyResult | undefined
       let pending = 0
       let updateRequired = false
+      this.checkAbort()
       if (pull) {
         const r = await this.pull(deviceId, vault)
         pulled = r.result
         pending = r.pending
         updateRequired = r.updateRequired
       }
+      this.checkAbort()
       const pushed = await this.push(deviceId, vault)
+      this.checkAbort()
       if (pull) await this.collectGarbage(deviceId, vault).catch(() => {})
 
       const lastSyncAt = this.nowIso()
@@ -501,13 +534,17 @@ export class SyncEngine {
   }
 
   private handleError(e: unknown) {
-    if (e instanceof NetworkError) {
+    if (e instanceof SyncAbortedError) {
+      this.setStatus({ phase: 'idle', progress: null, message: null })
+    } else if (e instanceof NetworkError) {
       this.setStatus({ phase: 'offline', progress: null, message: 'インターネットにつながると同期します' })
     } else if (e instanceof AuthError) {
       this.put('enabled', false).catch(() => {})
       this.setStatus({ phase: 'relink', progress: null, message: e.message })
     } else if (e instanceof DriveError && e.quotaExceeded) {
       this.setStatus({ phase: 'error', progress: null, message: 'Google ドライブの空き容量が足りません。空きを作ると同期を再開します' })
+    } else if (e instanceof DriveError && e.apiDisabled) {
+      this.setStatus({ phase: 'error', progress: null, message: API_DISABLED_MESSAGE })
     } else if (e instanceof DecryptError) {
       this.setStatus({ phase: 'error', progress: null, message: e.message })
     } else {
@@ -580,6 +617,7 @@ export class SyncEngine {
         this.setStatus({ progress: { done, total: need.length, label: '写真を受け取っています' } })
         for (const batch of chunks(need, PHOTO_BATCH)) {
           for (const id of batch) {
+            this.checkAbort()
             const f = index.get(id)
             if (!f) missing.add(id)
             else {
@@ -663,6 +701,7 @@ export class SyncEngine {
       let done = 0
       if (upload.length) this.setStatus({ progress: { done, total: upload.length, label: '写真を送っています' } })
       for (const id of upload) {
+        this.checkAbort()
         const data = await this.db.photoData.get(id)
         if (data) {
           await this.drive.create(

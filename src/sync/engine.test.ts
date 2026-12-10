@@ -4,7 +4,7 @@ import type { ArchiveDB } from '../db/db'
 import { addPhoto, deleteMemory, loadSnapshot, saveMemory } from '../db/repo'
 import { deleteTrashEntries } from '../db/trash'
 import { fakeImage, freshDb, memoryInput, seedArchive } from '../test/fixtures'
-import { AuthError, memoryDrive, NetworkError } from './drive'
+import { API_DISABLED_MESSAGE, AuthError, DriveError, memoryDrive, NetworkError } from './drive'
 import { SyncEngine } from './engine'
 import { sealState, STATE_FORMAT } from './format'
 
@@ -280,5 +280,57 @@ describe('同期の実行（ドライブを模擬）', () => {
     expect(status.phase).toBe('idle')
     expect(status.lastSyncAt).not.toBeNull()
     expect(await again.isEnabled()).toBe(true)
+  })
+
+  it('つないだ直後にドライブを確かめられなくても、つながりは保ち、合言葉を入れるときに改めて確かめる', async () => {
+    const w = makeWorld()
+    const a = await w.device('A')
+    w.drive.failNext('list', new NetworkError())
+    expect(await a.engine.linkWithTokens(w.tokens('me@example.com'))).toBe('unlock')
+    expect(a.engine.getStatus()).toMatchObject({ phase: 'needs-passphrase', email: 'me@example.com' })
+    expect(await a.engine.isLinked()).toBe(true)
+    // ドライブにはまだ同期のデータがない → 合言葉を決める段階へ
+    expect(await a.engine.unlockWithPassphrase(PASS)).toBe('missing')
+    expect(a.engine.getStatus().phase).toBe('needs-new-passphrase')
+    expect(await a.engine.createWithPassphrase(PASS)).toBe('ok')
+    expect(await a.engine.isEnabled()).toBe(true)
+  })
+
+  it('同期は写真の受け取りの途中でもやめられ、やめている間は始めない。再開すると続きから取り込む', async () => {
+    const w = makeWorld()
+    const { a, b } = await setUpTwo(w)
+    await seedArchive(a.db)
+    expect((await a.engine.cycle()).ok).toBe(true)
+
+    const download = w.drive.download.bind(w.drive)
+    let count = 0
+    w.drive.download = async (id) => {
+      count++
+      if (count === 2) b.engine.holdCycles()
+      return download(id)
+    }
+    expect((await b.engine.cycle()).ok).toBe(false)
+    expect(count).toBe(2)
+    expect(b.engine.getStatus()).toMatchObject({ phase: 'idle', progress: null })
+    const lists = w.drive.calls.list
+    expect((await b.engine.cycle()).ok).toBe(false)
+    expect(w.drive.calls.list).toBe(lists)
+
+    b.engine.allowCycles()
+    w.drive.download = download
+    expect((await b.engine.cycle()).ok).toBe(true)
+    await expectSame(a, b)
+    for (const p of await b.db.photos.toArray()) expect(await b.db.photoData.get(p.id)).toBeDefined()
+  })
+
+  it('Google Cloud で Google Drive API が有効になっていなければ、そのことを伝える', async () => {
+    const w = makeWorld()
+    const { a } = await setUpTwo(w)
+    w.drive.failNext(
+      'list',
+      new DriveError(403, 'accessNotConfigured', 'ドライブの処理に失敗しました（403）：Google Drive API has not been used in project 1 before or it is disabled.'),
+    )
+    expect((await a.engine.cycle()).ok).toBe(false)
+    expect(a.engine.getStatus()).toMatchObject({ phase: 'error', message: API_DISABLED_MESSAGE })
   })
 })

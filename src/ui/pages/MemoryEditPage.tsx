@@ -7,7 +7,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { db } from '../../db/db'
-import { discardDraft, getDraft, type MemoryInput, saveGroup, saveMemory } from '../../db/repo'
+import {
+  discardDraft,
+  EditChangedError,
+  editInputHash,
+  getDraft,
+  type MemoryInput,
+  readMemoryInput,
+  saveGroup,
+  saveMemory,
+} from '../../db/repo'
 import { formatFuzzyDate, type FuzzyDate, validateFuzzyDate } from '../../domain/fuzzyDate'
 import type { Grade } from '../../domain/grade'
 import { relationsBrokenByDateChange } from '../../domain/layout'
@@ -23,6 +32,7 @@ import { Artwork } from '../components/Media'
 import { PageHeader } from '../components/PageHeader'
 import { PhotoEditor } from '../components/Photos'
 import { useDraftAutosave } from '../hooks/draft'
+import { useEditCheck } from '../hooks/editGuard'
 import { SongPicker } from '../components/SongPicker'
 import { type Archive, useArchive } from '../state/archive'
 import { requestPersist } from '../state/persist'
@@ -59,6 +69,24 @@ function fromMemory(archive: Archive, m: Memory): FormState {
   }
 }
 
+/** 上書きの確認で比べる項目と、その名前 */
+const FIELD_LABELS: { [K in keyof FormState]: string } = {
+  title: 'タイトル',
+  date: '日付・時期',
+  body: '文章',
+  grade: '学年・立場',
+  age: '年齢',
+  affiliations: '所属',
+  place: '場所',
+  songs: '曲',
+  groupIds: 'グループ',
+  photoIds: '写真',
+  coverPhotoId: '代表写真',
+}
+
+/** 下書きに一緒に残す、編集を始めたときの内容 */
+type DraftPayload = FormState & { editBase?: FormState }
+
 function emptyForm(musicId: string | null): FormState {
   return {
     title: '',
@@ -85,7 +113,9 @@ export function MemoryEditPage() {
   const isNew = !id
   const draftId = id ? `memory:edit:${id}` : 'memory:new'
   const [form, setForm] = useState<FormState | null>(null)
-  const [savedDraft, setSavedDraft] = useState<{ payload: FormState; updatedAt: string } | null>(null)
+  /** 編集を始めたときの内容（保存の前に、ほかの端末での変更と比べる） */
+  const [base, setBase] = useState<FormState | null>(null)
+  const [savedDraft, setSavedDraft] = useState<{ payload: DraftPayload; updatedAt: string } | null>(null)
   const [dirty, setDirty] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
@@ -100,20 +130,26 @@ export function MemoryEditPage() {
     if (id && !memory) return
     initialized.current = true
     getDraft(db, draftId).then((draft) => {
-      if (draft) setSavedDraft({ payload: draft.payload as FormState, updatedAt: draft.updatedAt })
-      else setForm(id && memory ? fromMemory(archive, memory) : emptyForm(presetMusic))
+      if (draft) setSavedDraft({ payload: draft.payload as DraftPayload, updatedAt: draft.updatedAt })
+      else if (id && memory) {
+        const start = fromMemory(archive, memory)
+        setForm(start)
+        setBase(start)
+      } else setForm(emptyForm(presetMusic))
     })
   }, [archive, id, memory, draftId, presetMusic])
 
-  // 下書きの自動保存（画面を離れるときは待たずに保存）
+  // 下書きの自動保存（画面を離れるときは待たずに保存）。編集を始めたときの内容も一緒に残す
+  const draftValue = useMemo<DraftPayload | null>(() => (form ? { ...form, editBase: base ?? undefined } : null), [form, base])
   const autosave = useDraftAutosave({
     draftId,
     kind: 'memory',
-    value: form,
+    value: draftValue,
     dirty,
     onError: () => toast({ message: '下書きを保存できませんでした。端末の空き容量を確認してください', tone: 'error' }),
   })
   const stopAutosave = autosave.stop
+  const checkEdit = useEditCheck()
 
   const suggestions = useMemo(() => {
     const aff = new Map<string, string>()
@@ -130,7 +166,7 @@ export function MemoryEditPage() {
     return (
       <div>
         <PageHeader />
-        <p className={s.loading}>この思い出は見つかりません（削除された可能性があります）。</p>
+        <p className={s.loading}>この思い出は見つかりません（削除された可能性があります。設定の「最近削除した記録」から戻せます）。</p>
       </div>
     )
   }
@@ -156,9 +192,10 @@ export function MemoryEditPage() {
               className={f.primary}
               onClick={() => {
                 const photoIds = new Set(archive.snapshot.photos.map((p) => p.id))
-                const { situation, ...draft } = savedDraft.payload as Omit<FormState, 'songs'> & {
+                const { situation, editBase, ...draft } = savedDraft.payload as Omit<FormState, 'songs'> & {
                   situation?: unknown
                   songs: { musicId: string; listenedFrom?: unknown }[]
+                  editBase?: FormState
                 }
                 // 下書きの後で削除された曲・グループ・写真は外す。
                 // 廃止した「当時の状況」「聴き始めた日」は文章へ移す
@@ -179,6 +216,8 @@ export function MemoryEditPage() {
                     ? { ...payload, songs: [...payload.songs, { musicId: presetMusic }] }
                     : payload,
                 )
+                // 下書きを作ったときの内容と比べる（以前の版の下書きにはないので、いまの内容と比べる）
+                setBase(id && memory ? (editBase ?? fromMemory(archive, memory)) : null)
                 setDirty(true)
               }}
             >
@@ -189,7 +228,9 @@ export function MemoryEditPage() {
               className={f.button}
               onClick={async () => {
                 await discardDraft(db, draftId)
-                setForm(id && memory ? fromMemory(archive, memory) : emptyForm(presetMusic))
+                const start = id && memory ? fromMemory(archive, memory) : emptyForm(presetMusic)
+                setForm(start)
+                setBase(id && memory ? start : null)
                 setSavedDraft(null)
               }}
             >
@@ -228,7 +269,18 @@ export function MemoryEditPage() {
     return e
   }
 
-  const submit = async () => {
+  /** 比べる前にそろえる：なくなった曲・グループ・写真を外し、グループの並びをそろえる */
+  const normalize = (x: FormState): FormState => {
+    const photoIds = new Set(archive.snapshot.photos.map((p) => p.id))
+    return {
+      ...x,
+      songs: x.songs.filter((v, i, all) => archive.musicById.has(v.musicId) && all.findIndex((w) => w.musicId === v.musicId) === i),
+      groupIds: [...new Set(x.groupIds.filter((g) => archive.groupById.has(g)))].sort(),
+      photoIds: x.photoIds.filter((p) => photoIds.has(p)),
+    }
+  }
+
+  const submit = async (attempt = 0): Promise<void> => {
     const e = validate()
     setErrors(e)
     if (Object.keys(e).length) {
@@ -236,9 +288,31 @@ export function MemoryEditPage() {
       document.querySelector('[data-error]')?.scrollIntoView({ block: 'center' })
       return
     }
+    // 編集を始めたあとに、ほかの端末（または別の画面）で変わっていないか比べる
+    let input: MemoryInput = { ...form }
+    let guard: { expectHash?: string; overwrite?: boolean } = {}
+    let mergedElsewhere = false
+    let current: MemoryInput | null = null
+    if (id) {
+      current = await readMemoryInput(db, id)
+      if (!current) {
+        toast({
+          message: 'この思い出は削除されています（設定の「最近削除した記録」から戻せます）。入力内容は下書きに残っています',
+          tone: 'error',
+        })
+        return
+      }
+      if (base) {
+        const checked = await checkEdit({ what: '思い出', base, current, mine: form, labels: FIELD_LABELS, normalize })
+        if (!checked) return
+        input = checked.input
+        guard = { expectHash: editInputHash(current), overwrite: checked.overwrite }
+        mergedElsewhere = checked.mergedElsewhere
+      }
+    }
     let removeRelationIds: string[] = []
-    if (id && memory && JSON.stringify(memory.date) !== JSON.stringify(form.date)) {
-      const broken = relationsBrokenByDateChange(archive.snapshot.memories, archive.snapshot.relations, id, form.date)
+    if (id && current && JSON.stringify(current.date) !== JSON.stringify(input.date)) {
+      const broken = relationsBrokenByDateChange(archive.snapshot.memories, archive.snapshot.relations, id, input.date)
       if (broken.length) {
         const ok = await confirm({
           title: '前後関係の一部が成り立たなくなります',
@@ -260,19 +334,25 @@ export function MemoryEditPage() {
     setSaving(true)
     stopAutosave()
     try {
-      const input: MemoryInput = { ...form }
-      const result = await saveMemory(db, input, { id, draftId, removeRelationIds })
+      const result = await saveMemory(db, input, { id, draftId, removeRelationIds, ...guard })
       void requestPersist()
       toast({
         message: result.positionReset
           ? '保存しました。日付が変わったため、表示位置を自動に戻しました'
           : isNew
             ? '保存しました。文章や写真は「編集」から追加できます'
-            : '保存しました',
+            : mergedElsewhere
+              ? '保存しました（ほかの端末での変更も合わせました）'
+              : '保存しました',
       })
       navigate(`/memory/${result.id}`, { replace: true })
     } catch (err) {
       autosave.resume()
+      if (err instanceof EditChangedError && attempt < 2) {
+        // 比べたあとに変わった：もう一度比べ直す
+        setSaving(false)
+        return submit(attempt + 1)
+      }
       toast({ message: `保存できませんでした：${(err as Error).message}`, tone: 'error' })
     } finally {
       setSaving(false)

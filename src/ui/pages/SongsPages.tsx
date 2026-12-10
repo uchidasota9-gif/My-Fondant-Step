@@ -19,6 +19,8 @@ import { SongPicker } from '../components/SongPicker'
 import { useArtworkColor } from '../hooks/artworkColor'
 import { currentIn, useSplitView } from '../layout/splitView'
 import { type Archive, coverPhotoOf, useArchive } from '../state/archive'
+import { useDeletedToast } from '../hooks/undoDelete'
+import { deletionNote, useSyncLinked } from '../state/sync'
 import f from '../styles/forms.module.css'
 import d from './DetailPage.module.css'
 import fo from './Folders.module.css'
@@ -383,6 +385,8 @@ export function FolderPage() {
   const archive = useArchive()
   const navigate = useNavigate()
   const { toast, confirm } = useFeedback()
+  const linked = useSyncLinked()
+  const deletedToast = useDeletedToast()
   const [menu, setMenu] = useState<'menu' | 'rename' | null>(null)
   const [name, setName] = useState('')
   if (!archive) return <p className={s.loading}>読み込んでいます…</p>
@@ -400,13 +404,18 @@ export function FolderPage() {
     setMenu(null)
     const ok = await confirm({
       title: `フォルダ「${folder.name}」を削除しますか？`,
-      message: <p>フォルダだけを削除します。中の曲（{songs.length}曲）はアプリに残ります。</p>,
+      message: (
+        <>
+          <p>フォルダだけを削除します。中の曲（{songs.length}曲）はアプリに残ります。</p>
+          <p>{deletionNote(linked)}</p>
+        </>
+      ),
       confirmLabel: '削除する',
       danger: true,
     })
     if (!ok) return
-    await deleteFolder(db, folder.id)
-    toast({ message: 'フォルダを削除しました（曲は残っています）' })
+    const trashId = await deleteFolder(db, folder.id)
+    deletedToast('フォルダを削除しました（曲は残っています）', trashId)
     navigate('/songs', { replace: true })
   }
   return (

@@ -15,6 +15,8 @@ import { useShowList, useSplitView } from '../layout/splitView'
 import { Sheet } from '../components/Sheet'
 import { SongPicker } from '../components/SongPicker'
 import { useArchive } from '../state/archive'
+import { useDeletedToast } from '../hooks/undoDelete'
+import { deletionNote, useSyncLinked } from '../state/sync'
 import f from '../styles/forms.module.css'
 import { PositionPanel } from '../timeline/PositionPanel'
 import s from './DetailPage.module.css'
@@ -24,6 +26,8 @@ export function MemoryDetailPage() {
   const archive = useArchive()
   const navigate = useNavigate()
   const { toast, confirm } = useFeedback()
+  const linked = useSyncLinked()
+  const deletedToast = useDeletedToast()
   const [songPicker, setSongPicker] = useState(false)
   const [groupSheet, setGroupSheet] = useState(false)
   const view = useSplitView()
@@ -51,16 +55,16 @@ export function MemoryDetailPage() {
       title: `「${memory.title}」を削除しますか？`,
       message: (
         <>
-          <p>文章・写真{photos.length ? `（${photos.length}枚）` : ''}・前後関係の指定も削除されます。</p>
-          <p>関連付けた曲とグループは削除されません。この操作は元に戻せません。</p>
+          <p>文章・写真{photos.length ? `（${photos.length}枚）` : ''}・前後関係の指定も削除されます。関連付けた曲とグループは削除されません。</p>
+          <p>{deletionNote(linked)}</p>
         </>
       ),
       confirmLabel: '削除する',
       danger: true,
     })
     if (!ok) return
-    await deleteMemory(db, id)
-    toast({ message: '削除しました' })
+    const trashId = await deleteMemory(db, id)
+    deletedToast('削除しました', trashId)
     navigate('/', { replace: true })
   }
 

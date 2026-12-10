@@ -1,7 +1,8 @@
-/** PC の画面の左側：記録する・各一覧・年へ移動・設定 */
+/** PC の画面の左側：記録する・各一覧・年へ移動・同期の状態・設定 */
 import { Link, useNavigate } from 'react-router'
 import { yearIndex } from '../../domain/timelineRows'
 import { Icon } from '../components/Icon'
+import { SyncIndicator } from '../components/SyncIndicator'
 import { useArchive } from '../state/archive'
 import type { Section } from './panes'
 import s from './Sidebar.module.css'
@@ -79,6 +80,7 @@ export function Sidebar({
             </button>
           </div>
         )}
+        <SyncIndicator variant="side" />
         <Link to="/settings" className={s.settings} aria-current={settingsOpen ? 'page' : undefined}>
           <Icon name="settings" size={18} />
           設定

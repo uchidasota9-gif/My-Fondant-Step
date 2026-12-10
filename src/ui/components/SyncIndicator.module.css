@@ -1,0 +1,82 @@
+/* 同期の状態の表示 */
+
+.side,
+.bar {
+  color: var(--graphite);
+  text-decoration: none;
+}
+
+.side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.bar {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 44px;
+}
+
+.icon {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dot {
+  position: absolute;
+  top: 1px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  border: 1.5px solid var(--paper);
+}
+
+[data-tone='busy'] .icon {
+  color: var(--accent);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+[data-tone='off'] .icon {
+  color: var(--pencil);
+}
+
+[data-tone='warn'] {
+  color: var(--danger);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-tone='busy'] .icon {
+    animation: none;
+  }
+}
+
+@media (hover: hover) {
+  .side:hover {
+    background: var(--fog);
+    color: var(--ink);
+  }
+}

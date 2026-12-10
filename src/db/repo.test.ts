@@ -9,9 +9,14 @@ import {
   deleteMemory,
   deleteMusic,
   discardDraft,
+  EditChangedError,
+  editInputHash,
   linkMusic,
   loadSnapshot,
+  readGroupInput,
+  readMemoryInput,
   saveDraft,
+  saveGroup,
   saveMemory,
   setLocked,
   setOwnerPhotos,
@@ -337,5 +342,41 @@ describe('曲を思い出から外す（曲の≡メニュー）', () => {
     // 二重に戻しても増えない
     await restoreMusicLinks(db, res.removed)
     expect(await db.memoryMusic.where('memoryId').equals(ids.m1).count()).toBe(2)
+  })
+})
+
+describe('編集画面の保存（ほかでの変更との確認）', () => {
+  it('比べたあとに記録が変わっていたら保存しない。上書きするときは、いまの内容を以前の内容に残す', async () => {
+    const db = freshDb()
+    const ids = await seedArchive(db)
+    const current = (await readMemoryInput(db, ids.m1))!
+    expect(current.songs.length).toBeGreaterThan(0)
+    const hash = editInputHash(current)
+
+    // 比べたあとに、ほかで変わった
+    await saveMemory(db, { ...current, body: 'ほかの端末で書き足した' }, { id: ids.m1 })
+    await expect(saveMemory(db, { ...current, title: '入学式の日' }, { id: ids.m1, expectHash: hash })).rejects.toBeInstanceOf(
+      EditChangedError,
+    )
+    expect((await db.memories.get(ids.m1))!.title).toBe(current.title)
+
+    // 比べ直して、上書きする
+    const latest = (await readMemoryInput(db, ids.m1))!
+    await saveMemory(db, { ...latest, body: 'この端末の文章' }, { id: ids.m1, expectHash: editInputHash(latest), overwrite: true })
+    expect((await db.memories.get(ids.m1))!.body).toBe('この端末の文章')
+    const [entry] = await db.history.toArray()
+    expect(entry).toMatchObject({ key: `m:${ids.m1}`, reason: 'overwrite' })
+    expect(entry.data.kind === 'm' && entry.data.memory.body).toBe('ほかの端末で書き足した')
+
+    // グループも同じ
+    const group = (await readGroupInput(db, ids.groupId))!
+    await saveGroup(db, { ...group, description: '書き換えた' }, { id: ids.groupId, expectHash: editInputHash(group), overwrite: true })
+    expect((await db.groups.get(ids.groupId))!.description).toBe('書き換えた')
+    expect(await db.history.where('key').equals(`g:${ids.groupId}`).count()).toBe(1)
+    await expect(saveGroup(db, { ...group, name: '別の名前' }, { id: ids.groupId, expectHash: editInputHash(group) })).rejects.toBeInstanceOf(
+      EditChangedError,
+    )
+    // 削除されていれば null
+    expect(await readMemoryInput(db, 'missing')).toBeNull()
   })
 })

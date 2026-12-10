@@ -137,6 +137,21 @@ describe('最近削除した記録', () => {
     expect(await db.memories.count()).toBe(3)
   })
 
+  it('同じ iTunes の曲がすでに登録されていれば、曲を戻さない（同じ曲が2つにならない）', async () => {
+    const db = freshDb()
+    const ids = await seedArchive(db)
+    const song = (await db.music.get(ids.songA))!
+    await deleteMusic(db, ids.songA)
+    // 削除したあとに、同じ曲を登録し直した
+    const { id: _id, createdAt: _c, updatedAt: _u, ...input } = song
+    await saveMusic(db, input)
+    const [entry] = await db.trash.toArray()
+    const result = await restoreFromTrash(db, entry.id)
+    expect(result).toEqual({ ok: false, reason: '同じ曲がすでに登録されているため、戻せません' })
+    expect(await db.music.where('itunesTrackId').equals(song.itunesTrackId!).count()).toBe(1)
+    expect(await db.trash.count()).toBe(1)
+  })
+
   it('30日を過ぎたものは掃除され、写真のデータも消える', async () => {
     const db = freshDb()
     const ids = await seedArchive(db)

@@ -17,6 +17,7 @@ import {
 } from 'react-router'
 import { seasonOfDate } from '../../domain/fuzzyDate'
 import { Icon } from '../components/Icon'
+import { SyncIndicator } from '../components/SyncIndicator'
 import { TimelinePage } from '../pages/TimelinePage'
 import { useSettings } from '../state/settings'
 import s from './Layout.module.css'
@@ -235,6 +236,7 @@ function NarrowNav({ update }: { update: (() => void) | null }) {
               <Icon name="plus" size={18} />
               <span>記録</span>
             </Link>
+            <SyncIndicator variant="bar" />
             <Link to="/settings" className={s.iconLink} aria-label="設定">
               <Icon name="settings" size={20} />
             </Link>

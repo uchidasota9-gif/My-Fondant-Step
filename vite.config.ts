@@ -15,8 +15,9 @@ function contentSecurityPolicy(): Plugin {
     "font-src 'self'",
     // ジャケット画像は Apple の配信元から表示のみ行う。写真は端末内の blob: URL。
     "img-src 'self' blob: data: https://*.mzstatic.com",
-    // 外部通信は曲検索（iTunes）と、曲の一斉登録でのプレイリスト読み込み（YouTube Data API）のみ。
-    "connect-src 'self' https://itunes.apple.com https://www.googleapis.com",
+    // 外部通信は曲検索（iTunes）、曲の一斉登録でのプレイリスト読み込み（YouTube Data API）、
+    // 同期（Google へのログイン oauth2.googleapis.com と Google ドライブ www.googleapis.com）のみ。
+    "connect-src 'self' https://itunes.apple.com https://www.googleapis.com https://oauth2.googleapis.com",
     "worker-src 'self'",
     "manifest-src 'self'",
     "object-src 'none'",

@@ -258,6 +258,11 @@ export async function restoreFromTrash(db: ArchiveDB, entryId: string): Promise<
     if (await readAggregate(db, entry.key)) {
       return { ok: false, reason: 'この記録はすでにあります（ほかの端末で戻された可能性があります）' }
     }
+    // 同じ iTunes の曲が2つにならないようにする
+    if (entry.data.kind === 's' && entry.data.music.itunesTrackId !== null) {
+      const twin = await db.music.where('itunesTrackId').equals(entry.data.music.itunesTrackId).first()
+      if (twin) return { ok: false, reason: '同じ曲がすでに登録されているため、戻せません' }
+    }
     const now = nowIso()
     await writeAggregate(db, await prepareForRestore(db, entry.data))
     await reapplyUsage(db, entry, now)

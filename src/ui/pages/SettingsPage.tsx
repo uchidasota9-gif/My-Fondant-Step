@@ -1,4 +1,4 @@
-/** 設定：季節テーマ・移動の確認・バックアップと復元・保存状況 */
+/** 設定：季節テーマ・移動の確認・同期・最近削除した記録・以前の内容・バックアップと復元・保存状況 */
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { type BackupResult, createBackup } from '../../backup/export'
@@ -23,8 +23,11 @@ import { isIOS, isStandalone } from '../layout/Notices'
 import { useArchive } from '../state/archive'
 import { formatBytes, requestPersist, storageStatus } from '../state/persist'
 import { type SeasonTheme, useSetSetting, useSettings } from '../state/settings'
+import { useSyncLinked } from '../state/sync'
 import f from '../styles/forms.module.css'
 import s from './SettingsPage.module.css'
+import { SyncSection } from './SyncSettings'
+import { HistorySection, TrashSection } from './TrashSettings'
 
 function formatDateTime(iso: string | null): string {
   if (!iso) return 'まだありません'
@@ -89,6 +92,9 @@ export function SettingsPage() {
         <YouTubeKeyEditor />
       </section>
 
+      <SyncSection />
+      <TrashSection />
+      <HistorySection />
       <BackupSection lastBackupAt={settings.lastBackupAt} />
       <RestoreSection />
       <StorageSection />
@@ -98,7 +104,7 @@ export function SettingsPage() {
         <p className={s.text}>
           Fondant Step {APP_VERSION}
           <br />
-          思い出・曲・写真はこの端末の中だけに保存され、サーバーには送信されません。曲を検索するときだけ、検索語が Apple（iTunes Search API）に送られます。プレイリストから一斉登録するときだけ、プレイリストの ID と API キーが Google（YouTube Data API）に送られます。検索で表示するジャケット画像は Apple から表示しているだけで、端末やバックアップには保存しません。
+          思い出・曲・写真はこの端末の中に保存されます。同期を使うときだけ、合言葉で暗号化してから、あなたの Google ドライブ（このアプリ専用の見えない場所）に保存します（Google にも内容は読めません）。曲を検索するときだけ、検索語が Apple（iTunes Search API）に送られます。プレイリストから一斉登録するときだけ、プレイリストの ID と API キーが Google（YouTube Data API）に送られます。検索で表示するジャケット画像は Apple から表示しているだけで、端末やバックアップには保存しません。
         </p>
       </section>
     </div>
@@ -206,7 +212,10 @@ function BackupSection({ lastBackupAt }: { lastBackupAt: string | null }) {
 
 function RestoreSection() {
   const { toast, confirm } = useFeedback()
+  const linked = useSyncLinked()
   const input = useRef<HTMLInputElement>(null)
+  /** 同期しているときの置き換え：すべての端末が置き換わることを確かめた */
+  const [understood, setUnderstood] = useState(false)
   const [parsed, setParsed] = useState<ParsedBackup | null>(null)
   const [mode, setMode] = useState<ImportMode>('merge')
   const [policy, setPolicy] = useState<ConflictPolicy>('newer')
@@ -232,6 +241,7 @@ function RestoreSection() {
     setParsed(null)
     setPlan(null)
     setError(null)
+    setUnderstood(false)
     if (input.current) input.current.value = ''
   }
 
@@ -252,11 +262,25 @@ function RestoreSection() {
   const run = async () => {
     if (!parsed || !plan) return
     const ok = await confirm({
-      title: mode === 'replace' ? 'この端末のデータを置き換えますか？' : 'バックアップの内容を追加しますか？',
-      message:
+      title:
         mode === 'replace'
-          ? `この端末の思い出${localCounts?.memories ?? 0}件・写真${localCounts?.photos ?? 0}枚は削除され、バックアップの内容に置き換わります。入力途中の下書きも削除されます。`
-          : '既存のデータは削除されません。',
+          ? linked
+            ? 'すべての端末のデータを置き換えますか？'
+            : 'この端末のデータを置き換えますか？'
+          : 'バックアップの内容を追加しますか？',
+      message:
+        mode === 'replace' ? (
+          <>
+            <p>
+              この端末の思い出{localCounts?.memories ?? 0}件・写真{localCounts?.photos ?? 0}枚は、バックアップの内容に置き換わります（バックアップにない記録は「最近削除した記録」に30日間残ります）。入力途中の下書きは削除されます。
+            </p>
+            {linked && <p>同期しているため、ほかの端末の記録も、この内容に置き換わります。</p>}
+          </>
+        ) : linked ? (
+          '既存のデータは削除されません。追加した記録は、同期しているほかの端末にも届きます。'
+        ) : (
+          '既存のデータは削除されません。'
+        ),
       confirmLabel: mode === 'replace' ? '置き換える' : '追加する',
       danger: mode === 'replace',
     })
@@ -334,9 +358,17 @@ function RestoreSection() {
           {plan && (
             <div className={mode === 'replace' ? s.warnBox : s.planBox}>
               {mode === 'replace' ? (
-                <p>
-                  この端末の思い出{localCounts?.memories ?? 0}件・写真{localCounts?.photos ?? 0}枚は削除され、バックアップの内容（思い出{c.memories.length}件・写真{c.photos.length}枚）に置き換わります。必要なら、先に上の「バックアップを作成」で今のデータを保存してください。
-                </p>
+                <>
+                  <p>
+                    この端末の思い出{localCounts?.memories ?? 0}件・写真{localCounts?.photos ?? 0}枚は、バックアップの内容（思い出{c.memories.length}件・写真{c.photos.length}枚）に置き換わります。バックアップにない記録は「最近削除した記録」に30日間残ります。必要なら、先に上の「バックアップを作成」で今のデータを保存してください。
+                  </p>
+                  {linked && (
+                    <p>
+                      <strong>同期を使っているため、同期しているすべての端末の記録が、バックアップの内容に置き換わります。</strong>
+                      バックアップにない記録は、各端末の「最近削除した記録」に30日間残ります。
+                    </p>
+                  )}
+                </>
               ) : (
                 <p>
                   追加：思い出 {plan.stats.added.memories}件・曲 {plan.stats.added.music}曲・グループ {plan.stats.added.groups}件・写真 {plan.stats.added.photos}枚・関連付け {plan.stats.added.links}件
@@ -356,13 +388,30 @@ function RestoreSection() {
                       矛盾するため取り込まない前後関係：{plan.stats.droppedRelations}件
                     </>
                   )}
+                  {linked && (
+                    <>
+                      <br />
+                      追加した記録は、同期しているほかの端末にも届きます。
+                    </>
+                  )}
                 </p>
               )}
             </div>
           )}
 
+          {mode === 'replace' && linked && (
+            <label className={f.check} style={{ alignItems: 'flex-start' }}>
+              <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
+              <span>同期しているすべての端末の記録が置き換わることを理解しました</span>
+            </label>
+          )}
           <div className={s.actions}>
-            <button type="button" className={mode === 'replace' ? f.danger : f.primary} onClick={run} disabled={!plan || busy !== null}>
+            <button
+              type="button"
+              className={mode === 'replace' ? f.danger : f.primary}
+              onClick={run}
+              disabled={!plan || busy !== null || (mode === 'replace' && linked && !understood)}
+            >
               {mode === 'replace' ? '置き換えて復元' : '追加して復元'}
             </button>
             <button type="button" className={f.ghost} onClick={reset} disabled={busy !== null}>
