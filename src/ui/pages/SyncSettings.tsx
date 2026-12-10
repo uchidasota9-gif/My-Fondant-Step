@@ -169,7 +169,8 @@ function LinkSteps({ state }: { state: LinkState }) {
         <li>
           <p>Google アカウントを選び、内容を確かめて「続行」や「許可」を押してください。</p>
           <p className={s.note}>
-            Google の画面に出るアプリ名が、ご自身で登録した名前（Fondant Step）であることを確かめてください。人から伝えられたコードは、決して入力しないでください。
+            {/* Google の「ブランドの確認」を受けていない個人のアプリでは、名前の代わりにドメインが出ることがある */}
+            Google の画面に、ご自身で登録したアプリの名前（Fondant Step）か、このアプリのアドレス（{location.hostname}）が出ていることを確かめてください。人から伝えられたコードは、決して入力しないでください。
           </p>
         </li>
         <li>
