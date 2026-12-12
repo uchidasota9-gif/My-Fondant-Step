@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { db } from '../../db/db'
-import { deleteFolder, linkMusic, renameFolder, restoreMusicLinks, unlinkMusic } from '../../db/repo'
+import { deleteFolder, linkMusic, reinsertManyIntoFolder, removeManyFromFolder, renameFolder, restoreMusicLinks, unlinkMusic } from '../../db/repo'
 import { dateInterval, type FuzzyDate, formatFuzzyDate, isSingleWinter } from '../../domain/fuzzyDate'
 import { releaseDatePoint } from '../../domain/releaseDate'
 import { normalizeText } from '../../domain/search'
@@ -14,7 +14,8 @@ import { Artwork, PhotoThumb } from '../components/Media'
 import { PageHeader } from '../components/PageHeader'
 import { MemoryPicker } from '../components/Pickers'
 import { Sheet } from '../components/Sheet'
-import { SongEditSheet, SongMenuButton, useDeleteSong } from '../components/SongMenu'
+import { AddToFolderSheet, SongEditSheet, SongMenuButton, useDeleteSong, useDeleteSongs } from '../components/SongMenu'
+import { SelectableSong, SelectionBar, SelectionButtons, type SongSelection, useSongSelection } from '../components/SongSelection'
 import { SongPicker } from '../components/SongPicker'
 import { useArtworkColor } from '../hooks/artworkColor'
 import { currentIn, useSplitView } from '../layout/splitView'
@@ -65,25 +66,84 @@ function FolderCover({ folder, size }: { folder: Folder; size: number }) {
   )
 }
 
-/** 曲の一覧の1行（≡メニューつき） */
-function SongRow({ archive, music, folder }: { archive: Archive; music: Music; folder?: Folder }) {
+/** 曲の一覧の1行（≡メニューつき。選択モードでは、押すと選ぶ・外す） */
+function SongRow({ archive, music, folder, selection }: { archive: Archive; music: Music; folder?: Folder; selection?: SongSelection }) {
   const count = archive.linksByMusic.get(music.id)?.length ?? 0
   const first = firstMemoryDate(archive, music.id)
   const view = useSplitView()
+  const body = (
+    <>
+      <Artwork music={music} size={48} />
+      <span className={s.rowText}>
+        <span className={s.rowTitle}>{music.title}</span>
+        <span className={s.rowSub}>{music.artist || 'アーティスト不明'}</span>
+        <span className={s.rowMeta}>
+          思い出 {count}件{first && `　最初の思い出 ${formatFuzzyDate(first)}`}
+        </span>
+      </span>
+    </>
+  )
+  if (selection?.active) {
+    return (
+      <li className={fo.rowItem}>
+        <SelectableSong picked={selection.isPicked(music.id)} onToggle={() => selection.toggle(music.id)}>
+          {body}
+        </SelectableSong>
+      </li>
+    )
+  }
   return (
     <li className={fo.rowItem}>
       <Link to={`/songs/${music.id}`} className={s.row} aria-current={currentIn(view, `/songs/${music.id}`)}>
-        <Artwork music={music} size={48} />
-        <span className={s.rowText}>
-          <span className={s.rowTitle}>{music.title}</span>
-          <span className={s.rowSub}>{music.artist || 'アーティスト不明'}</span>
-          <span className={s.rowMeta}>
-            思い出 {count}件{first && `　最初の思い出 ${formatFuzzyDate(first)}`}
-          </span>
-        </span>
+        {body}
       </Link>
       <SongMenuButton music={music} folder={folder} />
     </li>
+  )
+}
+
+/** 選んだ曲への操作（フォルダに追加・フォルダから外す・削除） */
+function SelectionActions({ selection, folder }: { selection: SongSelection; folder?: Folder }) {
+  const { toast } = useFeedback()
+  const deleteSongs = useDeleteSongs()
+  const [adding, setAdding] = useState(false)
+  const picked = selection.picked
+  const none = picked.length === 0
+  const leave = async () => {
+    if (!folder) return
+    const removed = await removeManyFromFolder(
+      db,
+      folder.id,
+      picked.map((m) => m.id),
+    )
+    selection.clear()
+    toast({
+      message: `「${folder.name}」から${removed.length}曲を外しました（曲は残っています）`,
+      action: { label: '元に戻す', onClick: () => reinsertManyIntoFolder(db, folder.id, removed) },
+    })
+  }
+  return (
+    <SelectionBar selection={selection}>
+      <button type="button" className={`${f.button} ${f.small}`} disabled={none} onClick={() => setAdding(true)}>
+        フォルダに追加
+      </button>
+      {folder && (
+        <button type="button" className={`${f.button} ${f.small}`} disabled={none} onClick={leave}>
+          フォルダから外す
+        </button>
+      )}
+      <button
+        type="button"
+        className={`${f.danger} ${f.small}`}
+        disabled={none}
+        onClick={async () => {
+          if (await deleteSongs(picked)) selection.clear()
+        }}
+      >
+        {folder ? 'アプリから削除' : '削除'}
+      </button>
+      {adding && <AddToFolderSheet songs={picked} exclude={folder?.id} onClose={() => setAdding(false)} />}
+    </SelectionBar>
   )
 }
 
@@ -94,11 +154,9 @@ export function SongsPage() {
   const [sort, setSort] = useState<Sort>('recent')
   const [picker, setPicker] = useState(false)
   const view = useSplitView()
-  if (!archive) return <p className={s.loading}>読み込んでいます…</p>
   const tokens = normalizeText(q).split(' ').filter(Boolean)
-  const count = (m: Music) => archive.linksByMusic.get(m.id)?.length ?? 0
-  const folders = [...archive.snapshot.folders].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-  const list = archive.snapshot.music
+  const count = (m: Music) => archive?.linksByMusic.get(m.id)?.length ?? 0
+  const list = (archive?.snapshot.music ?? [])
     .filter((m) => tokens.every((t) => normalizeText(`${m.title} ${m.artist} ${m.album}`).includes(t)))
     .sort((a, b) =>
       sort === 'artist'
@@ -109,6 +167,9 @@ export function SongsPage() {
             ? 1
             : -1,
     )
+  const selection = useSongSelection(list)
+  if (!archive) return <p className={s.loading}>読み込んでいます…</p>
+  const folders = [...archive.snapshot.folders].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
   return (
     <div className={s.page}>
       <div className={s.head}>
@@ -140,7 +201,12 @@ export function SongsPage() {
           </ul>
         </section>
       )}
-      {archive.snapshot.music.length > 0 && <h2 className={fo.heading}>すべての曲（{archive.snapshot.music.length}）</h2>}
+      {archive.snapshot.music.length > 0 && (
+        <div className={fo.listHead}>
+          <h2 className={fo.heading}>すべての曲（{archive.snapshot.music.length}）</h2>
+          <SelectionButtons selection={selection} />
+        </div>
+      )}
       {archive.snapshot.music.length > 0 && (
         <div className={s.controls}>
           <input className={f.input} type="search" placeholder="曲名・アーティストで絞り込む" aria-label="曲を絞り込む" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -164,10 +230,11 @@ export function SongsPage() {
       ) : (
         <ul className={s.list}>
           {list.map((m) => (
-            <SongRow key={m.id} archive={archive} music={m} />
+            <SongRow key={m.id} archive={archive} music={m} selection={selection} />
           ))}
         </ul>
       )}
+      {selection.active && archive.snapshot.music.length > 0 && <SelectionActions selection={selection} />}
       <SongPicker
         open={picker}
         onClose={() => setPicker(false)}
@@ -389,8 +456,10 @@ export function FolderPage() {
   const deletedToast = useDeletedToast()
   const [menu, setMenu] = useState<'menu' | 'rename' | null>(null)
   const [name, setName] = useState('')
+  const folder = archive?.snapshot.folders.find((x) => x.id === id)
+  const songs = folder ? folder.musicIds.map((mid) => archive?.musicById.get(mid)).filter((m) => m !== undefined) : []
+  const selection = useSongSelection(songs)
   if (!archive) return <p className={s.loading}>読み込んでいます…</p>
-  const folder = archive.snapshot.folders.find((x) => x.id === id)
   if (!folder) {
     return (
       <div>
@@ -399,7 +468,6 @@ export function FolderPage() {
       </div>
     )
   }
-  const songs = folder.musicIds.map((mid) => archive.musicById.get(mid)).filter((m) => m !== undefined)
   const remove = async () => {
     setMenu(null)
     const ok = await confirm({
@@ -447,12 +515,19 @@ export function FolderPage() {
         {songs.length === 0 ? (
           <p className={s.empty}>このフォルダには曲がありません。曲の「≡」→「フォルダに追加」から入れられます。</p>
         ) : (
-          <ul className={s.list}>
-            {songs.map((m) => (
-              <SongRow key={m.id} archive={archive} music={m} folder={folder} />
-            ))}
-          </ul>
+          <>
+            <div className={fo.listHead}>
+              <h2 className={fo.heading}>曲（{songs.length}）</h2>
+              <SelectionButtons selection={selection} />
+            </div>
+            <ul className={s.list}>
+              {songs.map((m) => (
+                <SongRow key={m.id} archive={archive} music={m} folder={folder} selection={selection} />
+              ))}
+            </ul>
+          </>
         )}
+        {selection.active && songs.length > 0 && <SelectionActions selection={selection} folder={folder} />}
       </div>
       {menu === 'menu' && (
         <Sheet open onClose={() => setMenu(null)} title={folder.name}>

@@ -38,6 +38,17 @@ test('曲名の一覧を貼り付けて、iTunes で照合してからまとめ�
   await page.getByPlaceholder(/チェリー \/ スピッツ/).fill('知らない曲 / 誰か\nチェリー / スピッツ')
   await page.getByRole('button', { name: '読み込む' }).click()
   await expect(page.locator('li[data-status="existing"]')).toHaveCount(2)
+  // 登録済みの曲も最初からチェックが付いていて、フォルダに入ることがわかる（アプリの曲を見せる）
+  const existingCherry = page.locator('li[data-status="existing"]').filter({ hasText: 'チェリー' })
+  await expect(page.getByLabel('チェリーをフォルダに入れる')).toBeChecked()
+  await expect(existingCherry).toContainText('アプリに登録済みの曲です。二重に登録せず、フォルダにだけ入れます')
+  await expect(existingCherry).toContainText('インディゴ地平線')
+  await expect(page.getByText('フォルダに入れる曲：2曲（新しく登録 0曲・登録済み 2曲）')).toBeVisible()
+  // チェックを外せば、その曲はフォルダに入れない
+  await page.getByLabel('チェリーをフォルダに入れる').uncheck()
+  await expect(existingCherry).toContainText('フォルダに入れません（アプリの曲はそのまま残ります）')
+  await expect(page.getByText('フォルダに入れる曲：1曲（新しく登録 0曲・登録済み 1曲）')).toBeVisible()
+  await page.getByLabel('チェリーをフォルダに入れる').check()
   // 同じフォルダを選び、すべて入っていれば押せない（押しても何も変わらないため）
   await page.getByLabel('まとめるフォルダ').selectOption({ label: '「はじめての一覧」に追加（3曲）' })
   await expect(page.getByRole('button', { name: 'すべてフォルダに入っています' })).toBeDisabled()

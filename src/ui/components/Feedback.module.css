@@ -2,7 +2,8 @@
   position: fixed;
   left: 0;
   right: 0;
-  bottom: calc(16px + var(--safe-bottom));
+  /* 曲の選択モードの帯が出ているときは、その上に出す（--toast-bottom は帯が設定する） */
+  bottom: var(--toast-bottom, calc(16px + var(--safe-bottom)));
   display: flex;
   justify-content: center;
   pointer-events: none;

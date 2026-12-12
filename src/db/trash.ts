@@ -121,8 +121,15 @@ async function usageOf(db: ArchiveDB, data: Aggregate): Promise<TrashUsage> {
         db.memoryMusic.where('musicId').equals(id).toArray(),
         db.folders.filter((f) => f.musicIds.includes(id)).toArray(),
       ])
+      // 戻すときは「その思い出の中の何番目か」として使うため、並び順の値ではなく、いまの位置を記録する
+      // （並び順の値には削除の跡の欠けがあり、続けて削除した曲を逆の順に戻すと位置がずれるため）
+      const positions = new Map<string, number>()
+      for (const l of links) {
+        const siblings = (await db.memoryMusic.where('memoryId').equals(l.memoryId).toArray()).sort((a, b) => a.order - b.order)
+        positions.set(l.id, siblings.findIndex((x) => x.id === l.id))
+      }
       return {
-        songLinks: links.map((l) => ({ id: l.id, memoryId: l.memoryId, order: l.order, createdAt: l.createdAt })),
+        songLinks: links.map((l) => ({ id: l.id, memoryId: l.memoryId, order: positions.get(l.id) ?? l.order, createdAt: l.createdAt })),
         folders: folders.map((f) => ({ folderId: f.id, index: f.musicIds.indexOf(id) })),
       }
     }

@@ -1,0 +1,84 @@
+/* 曲の選択モード */
+
+.headButtons {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 選択モードの1曲：行全体が押せる */
+.pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 8px;
+  margin: 2px -8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pick[data-picked] {
+  background: var(--fog);
+}
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1.5px solid var(--pencil);
+  color: transparent;
+}
+
+.pick[data-picked] .mark {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
+@media (hover: hover) {
+  .pick:not([data-picked]):hover {
+    background: #fafafa;
+  }
+}
+
+/* 画面の下に固定する操作の帯 */
+.bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: grid;
+  gap: 8px;
+  margin: 16px calc(-1 * var(--page-x)) 0;
+  padding: 10px var(--page-x) calc(10px + var(--safe-bottom));
+  background: rgb(255 255 255 / 0.97);
+  border-top: 1px solid var(--hairline);
+  box-shadow: 0 -6px 18px rgb(0 0 0 / 0.04);
+}
+
+.count {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions > button {
+  flex: 1 1 auto;
+}

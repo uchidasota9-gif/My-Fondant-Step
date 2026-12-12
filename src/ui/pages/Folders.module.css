@@ -162,3 +162,17 @@
 .danger {
   color: var(--danger);
 }
+
+/* 一覧の見出しと「選択」ボタン */
+.listHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  margin-bottom: 6px;
+}
+
+.listHead .heading {
+  margin: 0;
+}

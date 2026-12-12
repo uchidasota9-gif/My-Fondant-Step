@@ -18,6 +18,7 @@ import {
   saveDraft,
   saveGroup,
   saveMemory,
+  saveMusic,
   setLocked,
   setOwnerPhotos,
   setPlacements,
@@ -378,5 +379,83 @@ describe('編集画面の保存（ほかでの変更との確認）', () => {
     )
     // 削除されていれば null
     expect(await readMemoryInput(db, 'missing')).toBeNull()
+  })
+})
+
+describe('曲をまとめて削除・フォルダからまとめて外す（選択モード）', () => {
+  it('まとめて削除すると、関連付け・フォルダ・ジャケット画像も外れて最近削除した記録に残り、元に戻すと元の位置に戻る', async () => {
+    const db = freshDb()
+    const ids = await seedArchive(db)
+    const { createFolder, deleteMusicMany, linkMusic, restoreDeletedMusic, setOwnerPhotos } = await import('./repo')
+    const songC = await saveMusic(db, {
+      title: '三曲目', artist: '誰か', album: '', source: 'manual', itunesTrackId: null, artworkUrl: null, trackViewUrl: null, releaseDate: null,
+    })
+    // 同じ思い出に3曲（続けて削除した曲を戻したときに、並びがずれないことを確かめる）
+    await linkMusic(db, ids.m1, songC)
+    const folderId = await createFolder(db, 'F', [ids.songA, songC, ids.songB])
+    const art = await addPhoto(db, 'music', ids.songB, fakeImage(9))
+    await setOwnerPhotos(db, 'music', ids.songB, [art.id])
+    const linksBefore = (await db.memoryMusic.where('memoryId').equals(ids.m1).toArray()).sort((a, b) => a.order - b.order)
+    expect(linksBefore.map((l) => l.musicId)).toEqual([ids.songA, ids.songB, songC])
+
+    const trashIds = await deleteMusicMany(db, [ids.songA, ids.songB, 'missing'])
+    expect(trashIds).toHaveLength(2)
+    expect((await db.trash.bulkGet(trashIds)).map((e) => e?.key)).toEqual([`s:${ids.songA}`, `s:${ids.songB}`])
+    expect(await db.music.count()).toBe(1)
+    expect(await db.memoryMusic.where('musicId').anyOf([ids.songA, ids.songB]).count()).toBe(0)
+    expect((await db.folders.get(folderId))!.musicIds).toEqual([songC])
+    expect(await db.photos.get(art.id)).toBeUndefined()
+    // ジャケット画像のデータは、最近削除した記録のために残っている
+    expect(await db.photoData.get(art.id)).toBeDefined()
+    // 思い出そのものは残る
+    expect(await db.memories.count()).toBe(3)
+
+    expect(await restoreDeletedMusic(db, trashIds)).toEqual({ restored: 2, failed: [] })
+    expect(await db.music.count()).toBe(3)
+    expect(await db.trash.count()).toBe(0)
+    const linksAfter = (await db.memoryMusic.where('memoryId').equals(ids.m1).toArray()).sort((a, b) => a.order - b.order)
+    expect(linksAfter.map((l) => l.musicId)).toEqual([ids.songA, ids.songB, songC])
+    expect((await db.folders.get(folderId))!.musicIds).toEqual([ids.songA, songC, ids.songB])
+    expect((await db.photos.get(art.id))?.ownerId).toBe(ids.songB)
+    expect(await db.photoData.get(art.id)).toBeDefined()
+    // 2回押しても二重には戻さない
+    const again = await restoreDeletedMusic(db, trashIds)
+    expect(again.restored).toBe(0)
+    expect(again.failed).toHaveLength(2)
+    expect(await db.memoryMusic.where('memoryId').equals(ids.m1).count()).toBe(3)
+  })
+
+  it('元に戻すまでに削除された思い出・フォルダには戻さない', async () => {
+    const db = freshDb()
+    const ids = await seedArchive(db)
+    const { createFolder, deleteFolder, deleteMusicMany, restoreDeletedMusic } = await import('./repo')
+    const folderId = await createFolder(db, 'F', [ids.songA])
+    const trashIds = await deleteMusicMany(db, [ids.songA])
+    await deleteMemory(db, ids.m1)
+    await deleteFolder(db, folderId)
+    expect(await restoreDeletedMusic(db, trashIds)).toEqual({ restored: 1, failed: [] })
+    const links = await db.memoryMusic.where('musicId').equals(ids.songA).toArray()
+    expect(links.map((l) => l.memoryId)).not.toContain(ids.m1)
+    expect(links.length).toBeGreaterThan(0)
+    expect(await db.folders.count()).toBe(0)
+  })
+
+  it('フォルダからまとめて外し、元に戻すと元の位置に戻る（曲は残る）', async () => {
+    const db = freshDb()
+    const ids = await seedArchive(db)
+    const { createFolder, removeManyFromFolder, reinsertManyIntoFolder } = await import('./repo')
+    const songC = await saveMusic(db, {
+      title: '三曲目', artist: '誰か', album: '', source: 'manual', itunesTrackId: null, artworkUrl: null, trackViewUrl: null, releaseDate: null,
+    })
+    const folderId = await createFolder(db, 'F', [ids.songA, songC, ids.songB])
+    const removed = await removeManyFromFolder(db, folderId, [ids.songB, ids.songA])
+    expect(removed).toEqual([
+      { musicId: ids.songA, index: 0 },
+      { musicId: ids.songB, index: 2 },
+    ])
+    expect((await db.folders.get(folderId))!.musicIds).toEqual([songC])
+    expect(await db.music.count()).toBe(3)
+    await reinsertManyIntoFolder(db, folderId, removed)
+    expect((await db.folders.get(folderId))!.musicIds).toEqual([ids.songA, songC, ids.songB])
   })
 })
