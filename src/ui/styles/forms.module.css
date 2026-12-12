@@ -122,7 +122,8 @@
 
 .primary:disabled,
 .button:disabled,
-.ghost:disabled {
+.ghost:disabled,
+.danger:disabled {
   opacity: 0.4;
   cursor: default;
 }

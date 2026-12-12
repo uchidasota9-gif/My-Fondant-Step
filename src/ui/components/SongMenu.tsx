@@ -4,15 +4,17 @@
  * - フォルダに追加…／このフォルダから外す
  * - 曲の情報を編集
  * - アプリから削除
+ * 選択モード（曲の一覧・フォルダ）からのまとめての削除・フォルダへの追加も、ここの部品を使う。
  */
 import { useState } from 'react'
 import { db } from '../../db/db'
 import {
   addToFolder,
   createFolder,
-  deleteMusic,
+  deleteMusicMany,
   reinsertIntoFolder,
   removeFromFolder,
+  restoreDeletedMusic,
   restoreMusicLinks,
   saveMusic,
   setOwnerPhotos,
@@ -117,34 +119,139 @@ export function SongMenuButton({
 
 /** 曲をアプリから削除する（確認つき）。削除したら true */
 export function useDeleteSong() {
+  const deleteSongs = useDeleteSongs()
+  return (music: Music): Promise<boolean> => deleteSongs([music])
+}
+
+/** 確認の画面に名前を並べる曲の数（それより多ければ「ほか○曲」） */
+const NAMES_SHOWN = 5
+
+/**
+ * 曲をまとめてアプリから削除する（確認つき）。削除したら true。
+ * 思い出との関連付けとフォルダからも外れる（思い出は残る）。削除のあと「元に戻す」で戻せる。
+ */
+export function useDeleteSongs() {
   const archive = useArchive()
   const { toast, confirm } = useFeedback()
-  return async (music: Music): Promise<boolean> => {
-    const links = archive?.linksByMusic.get(music.id) ?? []
-    // この曲だけが関連付けられている思い出は「曲未設定」になる
-    const onlySong = links.filter((l) => (archive?.songsByMemory.get(l.memoryId)?.length ?? 0) <= 1).length
-    const folders = archive?.snapshot.folders.filter((x) => x.musicIds.includes(music.id)).length ?? 0
+  return async (songs: Music[]): Promise<boolean> => {
+    if (!songs.length) return false
+    const target = new Set(songs.map((m) => m.id))
+    const memories = new Set(songs.flatMap((m) => (archive?.linksByMusic.get(m.id) ?? []).map((l) => l.memoryId)))
+    // 選んだ曲しか入っていない思い出は「曲未設定」になる
+    const onlySong = [...memories].filter((id) => (archive?.songsByMemory.get(id) ?? []).every((l) => target.has(l.musicId))).length
+    const folders = archive?.snapshot.folders.filter((x) => x.musicIds.some((id) => target.has(id))).length ?? 0
+    const single = songs.length === 1
     const ok = await confirm({
-      title: `「${music.title}」を削除しますか？`,
+      title: single ? `「${songs[0].title}」を削除しますか？` : `${songs.length}曲を削除しますか？`,
       message: (
         <>
-          <p>この曲と思い出{links.length}件との関連付けも解除されます。思い出そのものは削除されません。</p>
+          {!single && (
+            <p className={m.names}>
+              {songs
+                .slice(0, NAMES_SHOWN)
+                .map((x) => `「${x.title}」`)
+                .join('')}
+              {songs.length > NAMES_SHOWN && `ほか${songs.length - NAMES_SHOWN}曲`}
+            </p>
+          )}
+          <p>
+            {single ? 'この曲' : '選んだ曲'}と思い出{memories.size}件との関連付けも解除されます。思い出そのものは削除されません。
+          </p>
           {folders > 0 && <p>フォルダ{folders}件からも外れます。</p>}
           {onlySong > 0 && (
             <p>
               このうち{onlySong}件は、ほかに曲がないため「曲未設定」になります。編集するときに別の曲を選んでください。
             </p>
           )}
+          <p>削除したすぐあとなら、「元に戻す」で戻せます。</p>
         </>
       ),
-      confirmLabel: '削除する',
+      confirmLabel: single ? '削除する' : `${songs.length}曲を削除する`,
       danger: true,
     })
     if (!ok) return false
-    await deleteMusic(db, music.id)
-    toast({ message: '曲を削除しました' })
+    const deleted = await deleteMusicMany(db, [...target])
+    toast({
+      message: single ? '曲を削除しました' : `${deleted.music.length}曲を削除しました`,
+      duration: 10_000,
+      action: {
+        label: '元に戻す',
+        onClick: async () => {
+          try {
+            const restored = await restoreDeletedMusic(db, deleted)
+            if (restored) toast({ message: single ? '曲を元に戻しました' : `${restored}曲を元に戻しました` })
+          } catch (e) {
+            toast({ message: `元に戻せませんでした：${(e as Error).message}`, tone: 'error' })
+          }
+        },
+      },
+    })
     return true
   }
+}
+
+/** 選んだ曲をまとめてフォルダに追加する（新しいフォルダも作れる） */
+export function AddToFolderSheet({ songs, exclude, onClose }: { songs: Music[]; exclude?: string; onClose: () => void }) {
+  const archive = useArchive()
+  const { toast } = useFeedback()
+  const [name, setName] = useState('')
+  if (!archive) return null
+  const ids = songs.map((x) => x.id)
+  const folders = [...archive.snapshot.folders]
+    .filter((x) => x.id !== exclude)
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+  const add = async (folder: Folder) => {
+    const added = ids.filter((id) => !folder.musicIds.includes(id)).length
+    await addToFolder(db, folder.id, ids)
+    toast({ message: added ? `「${folder.name}」に${added}曲を追加しました` : `選んだ曲は、すべて「${folder.name}」に入っています` })
+    onClose()
+  }
+  const create = async () => {
+    if (!name.trim()) return
+    await createFolder(db, name, ids)
+    toast({ message: `フォルダ「${name.trim()}」を作り、${ids.length}曲を入れました` })
+    onClose()
+  }
+  return (
+    <Sheet open onClose={onClose} title="フォルダに追加" tall>
+      <p className={m.sub}>選んだ{songs.length}曲を入れるフォルダを選んでください。すでに入っている曲は、そのままの位置に残ります。</p>
+      {folders.length > 0 && (
+        <ul className={m.choices}>
+          {folders.map((folder) => {
+            const inside = ids.filter((id) => folder.musicIds.includes(id)).length
+            return (
+              <li key={folder.id}>
+                <button type="button" className={m.folderChoice} onClick={() => add(folder)}>
+                  <Icon name="folder" size={18} />
+                  <span className={m.choiceText}>
+                    <span className={m.choiceTitle}>{folder.name}</span>
+                    <span className={m.note}>
+                      {folder.musicIds.length}曲
+                      {inside > 0 && (inside === ids.length ? '・選んだ曲はすべて入っています' : `・選んだ曲のうち${inside}曲が入っています`)}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <div className={m.newFolder}>
+        <input
+          className={f.input}
+          placeholder="新しいフォルダの名前"
+          aria-label="新しいフォルダの名前"
+          value={name}
+          maxLength={100}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && create()}
+        />
+        <button type="button" className={`${f.button} ${f.small}`} disabled={!name.trim()} onClick={create}>
+          作って追加
+        </button>
+      </div>
+    </Sheet>
+  )
 }
 
 /** 思い出から外す（選んだ思い出との関連付けだけを解除する） */

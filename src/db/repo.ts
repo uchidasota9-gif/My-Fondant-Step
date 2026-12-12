@@ -369,6 +369,88 @@ export async function deleteMusic(db: ArchiveDB, id: string): Promise<void> {
   })
 }
 
+/** アプリから削除した曲の内容（「元に戻す」用。端末のメモリの中にだけ持つ） */
+export interface DeletedMusic {
+  music: Music[]
+  /** 思い出との関連（並び順を含む） */
+  links: MemoryMusic[]
+  /** 曲を外したフォルダと、外す前の曲の並び */
+  folders: { id: string; musicIds: string[] }[]
+  /** 曲に自分で設定したジャケット画像 */
+  photos: Photo[]
+  photoData: PhotoData[]
+}
+
+/**
+ * 複数の曲をまとめてアプリから削除する（思い出との関連付けとフォルダからも外す。思い出は残る）。
+ * 元に戻せるよう、削除した内容を返す（restoreDeletedMusic に渡す）。
+ */
+export async function deleteMusicMany(db: ArchiveDB, ids: string[]): Promise<DeletedMusic> {
+  const deleted: DeletedMusic = { music: [], links: [], folders: [], photos: [], photoData: [] }
+  await db.transaction('rw', [...db.dataTables, db.photoData, db.settings], async () => {
+    deleted.music = (await db.music.bulkGet([...new Set(ids)])).filter((m) => m !== undefined)
+    const found = deleted.music.map((m) => m.id)
+    if (!found.length) return
+    const target = new Set(found)
+    deleted.links = await db.memoryMusic.where('musicId').anyOf(found).toArray()
+    await db.memoryMusic.bulkDelete(deleted.links.map((l) => l.id))
+    const folders = await db.folders.filter((f) => f.musicIds.some((id) => target.has(id))).toArray()
+    deleted.folders = folders.map((f) => ({ id: f.id, musicIds: [...f.musicIds] }))
+    const now = nowIso()
+    await db.folders.bulkPut(folders.map((f) => ({ ...f, musicIds: f.musicIds.filter((id) => !target.has(id)), updatedAt: now })))
+    deleted.photos = (await db.photos.where('ownerId').anyOf(found).toArray()).filter((p) => p.ownerType === 'music')
+    const photoIds = deleted.photos.map((p) => p.id)
+    deleted.photoData = (await db.photoData.bulkGet(photoIds)).filter((d) => d !== undefined)
+    await db.photos.bulkDelete(photoIds)
+    await db.photoData.bulkDelete(photoIds)
+    await db.music.bulkDelete(found)
+    await markChanged(db)
+  })
+  return deleted
+}
+
+/**
+ * まとめて削除した曲を元に戻す（思い出との関連・フォルダの中の位置・ジャケット画像も戻す）。
+ * その間に削除された思い出・フォルダには戻さない。戻した曲の数を返す。
+ */
+export async function restoreDeletedMusic(db: ArchiveDB, deleted: DeletedMusic): Promise<number> {
+  let restored = 0
+  await db.transaction('rw', [...db.dataTables, db.photoData, db.settings], async () => {
+    const back = new Set<string>()
+    for (const m of deleted.music) {
+      if (await db.music.get(m.id)) continue
+      await db.music.put(m)
+      back.add(m.id)
+    }
+    if (!back.size) return
+    const photos = deleted.photos.filter((p) => back.has(p.ownerId))
+    const photoIds = new Set(photos.map((p) => p.id))
+    await db.photoData.bulkPut(deleted.photoData.filter((d) => photoIds.has(d.id)))
+    await db.photos.bulkPut(photos)
+    // 同じ思い出の中の並びを保つため、元の順番の小さいものから入れる
+    for (const link of [...deleted.links].sort((a, b) => a.order - b.order)) {
+      if (!back.has(link.musicId) || !(await db.memories.get(link.memoryId))) continue
+      const current = (await db.memoryMusic.where('memoryId').equals(link.memoryId).toArray()).sort((a, b) => a.order - b.order)
+      if (current.some((l) => l.musicId === link.musicId)) continue
+      current.splice(Math.min(link.order, current.length), 0, link)
+      await db.memoryMusic.bulkPut(current.map((l, i) => ({ ...l, order: i })))
+    }
+    const now = nowIso()
+    for (const before of deleted.folders) {
+      const folder = await db.folders.get(before.id)
+      if (!folder) continue
+      const next = [...folder.musicIds]
+      before.musicIds.forEach((id, index) => {
+        if (back.has(id) && !next.includes(id)) next.splice(Math.min(index, next.length), 0, id)
+      })
+      await db.folders.put({ ...folder, musicIds: next, updatedAt: now })
+    }
+    restored = back.size
+    await markChanged(db)
+  })
+  return restored
+}
+
 /** 既存の思い出に曲を追加する（すでにあれば何もしない） */
 export async function linkMusic(db: ArchiveDB, memoryId: string, musicId: string): Promise<{ added: boolean }> {
   let added = false
@@ -540,6 +622,43 @@ export async function removeFromFolder(db: ArchiveDB, folderId: string, musicId:
     await markChanged(db)
   })
   return index
+}
+
+/** フォルダから複数の曲を外す（曲は残る）。元に戻せるよう、外した曲と元の位置を返す */
+export async function removeManyFromFolder(
+  db: ArchiveDB,
+  folderId: string,
+  musicIds: string[],
+): Promise<{ musicId: string; index: number }[]> {
+  const removed: { musicId: string; index: number }[] = []
+  await db.transaction('rw', [db.folders, db.settings], async () => {
+    const folder = await db.folders.get(folderId)
+    if (!folder) return
+    const target = new Set(musicIds)
+    folder.musicIds.forEach((musicId, index) => {
+      if (target.has(musicId)) removed.push({ musicId, index })
+    })
+    if (!removed.length) return
+    await db.folders.put({ ...folder, musicIds: folder.musicIds.filter((id) => !target.has(id)), updatedAt: nowIso() })
+    await markChanged(db)
+  })
+  return removed
+}
+
+/** 外した曲をまとめて元の位置に戻す（元に戻す操作用。削除された曲は戻さない） */
+export async function reinsertManyIntoFolder(db: ArchiveDB, folderId: string, removed: { musicId: string; index: number }[]): Promise<void> {
+  await db.transaction('rw', [db.folders, db.music, db.settings], async () => {
+    const folder = await db.folders.get(folderId)
+    if (!folder) return
+    const next = [...folder.musicIds]
+    for (const { musicId, index } of [...removed].sort((a, b) => a.index - b.index)) {
+      if (next.includes(musicId) || !(await db.music.get(musicId))) continue
+      next.splice(Math.max(0, Math.min(index, next.length)), 0, musicId)
+    }
+    if (next.length === folder.musicIds.length) return
+    await db.folders.put({ ...folder, musicIds: next, updatedAt: nowIso() })
+    await markChanged(db)
+  })
 }
 
 /** 外した曲を元の位置に戻す（元に戻す操作用） */

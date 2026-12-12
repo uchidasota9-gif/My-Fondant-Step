@@ -136,3 +136,9 @@
 .newFolder input {
   flex: 1;
 }
+
+/* まとめて削除の確認で並べる曲名 */
+.names {
+  font-family: var(--font-serif);
+  overflow-wrap: anywhere;
+}

@@ -2,7 +2,7 @@
  * 曲の一斉登録。
  * 1. YouTube のプレイリスト URL、または曲名の一覧から曲を読み込む
  * 2. 1曲ずつ iTunes で照合し、候補を確認する（見つからない曲は曲名・アーティストだけで登録）
- * 3. まとめて登録する（登録済みの曲はスキップ）
+ * 3. まとめて登録する（登録済みの曲は二重に登録せず、フォルダにだけ入れる）
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -42,6 +42,7 @@ interface Row {
   candidates: SongCandidate[]
   /** 選んだ候補の番号。-1 は照合しない（曲名・アーティストで登録） */
   choice: number
+  /** フォルダに入れるか（新しい曲は登録もする。登録済みの曲はフォルダにだけ入れる） */
   include: boolean
 }
 
@@ -76,9 +77,9 @@ function toInput(r: Row): MusicInput {
   }
 }
 
-/** フォルダに入れる曲（登録する曲と、登録済みの曲） */
+/** フォルダに入れる曲（チェックした、登録する曲と登録済みの曲） */
 function folderMembers(rows: Row[]): Row[] {
-  return rows.filter((r) => r.status === 'existing' || r.include)
+  return rows.filter((r) => r.include)
 }
 
 function pastedListName(now = new Date()) {
@@ -190,7 +191,8 @@ export function SongImportPage() {
       // 曲名とアーティストを逆に読み取っていたときは、表示と「照合しない」場合の登録内容も直す
       const entry = swapped ? { ...row.entry, title: row.entry.artist, artist: row.entry.title } : row.entry
       if (best && existingTracks.has(best.trackId)) {
-        update(row.entry.key, { entry, status: 'existing', candidates, choice: 0, include: false })
+        // 登録済みの曲も、チェックしたまま（外していなければ）フォルダに入れる
+        update(row.entry.key, { entry, status: 'existing', candidates, choice: 0 })
       } else {
         update(row.entry.key, { entry, status: quality, candidates, choice: best ? 0 : -1 })
       }
@@ -216,7 +218,7 @@ export function SongImportPage() {
     setNewFolderName(from.source === 'youtube' ? title : pastedListName())
     const list: Row[] = dedupeEntries(entries).map((entry) => {
       const exists = existingSignatures.has(entryKey(entry.title, entry.artist))
-      return { entry, status: exists ? 'existing' : 'waiting', candidates: [], choice: -1, include: !exists }
+      return { entry, status: exists ? 'existing' : 'waiting', candidates: [], choice: -1, include: true }
     })
     setListTitle(title)
     setRows(list)
@@ -301,6 +303,7 @@ export function SongImportPage() {
     const remaining = rows.filter((r) => r.status === 'waiting').length
     const count = rows.filter((r) => r.include && r.status !== 'existing').length
     const members = folderMembers(rows)
+    const existingIn = members.length - count
     const targetFolder = folderChoice === 'new' ? undefined : folders.find((x) => x.id === folderChoice)
     // 新しく登録する曲がなく、すべて選んだフォルダに入っているなら、押しても何も変わらない
     const allInFolder =
@@ -337,7 +340,7 @@ export function SongImportPage() {
               </label>
             )}
             <p className={f.hint}>
-              登録する曲と登録済みの曲が、この一覧の順番でフォルダに入ります。フォルダを削除しても曲は残ります。
+              チェックした曲が、この一覧の順番でフォルダに入ります。「登録済み」の曲は二重に登録せず、フォルダにだけ入れます。フォルダを削除しても曲は残ります。
             </p>
           </div>
           {matching ? (
@@ -351,22 +354,23 @@ export function SongImportPage() {
               </button>
             </div>
           ) : (
-            <p className={s.doneNote}>照合が終わりました。候補を確認し、登録する曲にチェックを入れてください。</p>
+            <p className={s.doneNote}>照合が終わりました。候補を確認し、フォルダに入れる曲にチェックを入れてください。</p>
           )}
 
           <ul className={s.list}>
             {rows.map((r) => {
-              const chosen = r.choice >= 0 ? r.candidates[r.choice] : null
               const locked = r.status === 'existing'
+              // 登録済みの曲は、アプリに入っている曲そのものを見せる（フォルダに入るのはこの曲）
+              const known = locked ? archive.musicById.get(knownMusicId(r) ?? '') : undefined
+              const chosen = known ? null : r.choice >= 0 ? r.candidates[r.choice] : null
               return (
-                <li key={r.entry.key} className={s.row} data-status={r.status}>
+                <li key={r.entry.key} className={s.row} data-status={r.status} data-excluded={!r.include || undefined}>
                   <label className={s.check}>
                     <input
                       type="checkbox"
                       checked={r.include}
-                      disabled={locked}
                       onChange={(e) => update(r.entry.key, { include: e.target.checked })}
-                      aria-label={`${r.entry.title}を登録する`}
+                      aria-label={locked ? `${r.entry.title}をフォルダに入れる` : `${r.entry.title}を登録する`}
                     />
                   </label>
                   <div className={s.body}>
@@ -377,6 +381,25 @@ export function SongImportPage() {
                         {STATUS_LABEL[r.status]}
                       </span>
                     </div>
+                    {known && (
+                      <div className={s.match}>
+                        <Artwork music={known} size={40} />
+                        <span className={s.matchText}>
+                          <span className={s.matchTitle}>{known.title}</span>
+                          <span className={s.matchMeta}>
+                            {known.artist || 'アーティスト不明'}
+                            {known.album && `　${known.album}`}
+                          </span>
+                        </span>
+                      </div>
+                    )}
+                    {locked && (
+                      <p className={s.existingNote}>
+                        {r.include
+                          ? 'アプリに登録済みの曲です。二重に登録せず、フォルダにだけ入れます'
+                          : 'フォルダに入れません（アプリの曲はそのまま残ります）'}
+                      </p>
+                    )}
                     {chosen ? (
                       <div className={s.match}>
                         <Artwork music={{ ...asMusic(chosen), id: '', createdAt: '', updatedAt: '' }} size={40} />
@@ -416,6 +439,10 @@ export function SongImportPage() {
           </ul>
         </div>
         <div className={s.footer}>
+          <p className={s.summary} aria-live="polite">
+            フォルダに入れる曲：{members.length}曲
+            {members.length > 0 && `（新しく登録 ${count}曲・登録済み ${existingIn}曲）`}
+          </p>
           <button
             type="button"
             className={f.ghost}
