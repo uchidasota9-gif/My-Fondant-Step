@@ -94,15 +94,21 @@ test('期間グループ：日付が離れていても所属でき、複数所�
 
   // 「ラベルのみ」にすると枠は消える
   await page.goto('#/groups')
+  // 年表のカードも「春の旅」を含むため、グループの一覧に切り替わってから押す
+  await expect(page.getByRole('heading', { name: '期間グループ', level: 1 })).toBeVisible()
   await page.getByRole('link', { name: /春の旅/ }).click()
   await page.getByRole('link', { name: '編集' }).click()
   await page.getByLabel(/ラベルのみ/).check()
   await page.getByRole('button', { name: '保存する' }).click()
+  // 保存が終わって詳細の画面に戻ってから、年表を開き直す（保存の途中で開き直すと保存が途切れる）
+  await expect(page).toHaveURL(/#\/groups\/[^/]+$/)
   await page.goto('./')
   await expect(page.locator('[class*="frame"][data-depth]')).toHaveCount(0)
 
   // タイムラインで強調表示（他の記録は淡くなる）
   await page.goto('#/groups')
+  // 年表のカードも「春の旅」を含むため、グループの一覧に切り替わってから押す
+  await expect(page.getByRole('heading', { name: '期間グループ', level: 1 })).toBeVisible()
   await page.getByRole('link', { name: /春の旅/ }).click()
   await page.getByRole('link', { name: 'タイムラインで見る' }).click()
   await expect(page.getByText('3件を強調表示')).toBeVisible()
