@@ -18,7 +18,34 @@ test('曲名の一覧を貼り付けて、iTunes で照合してからまとめ�
   await expect(rows.nth(0)).toContainText('インディゴ地平線')
   await expect(rows.nth(1)).toContainText('照合済み')
   await expect(rows.nth(2)).toContainText('見つからない')
-  await expect(rows.nth(2)).toContainText('曲名・アーティストだけで登録します')
+  // 見つからない曲は、自分で検索し直すまで登録しない（ジャケットなしで登録する、はまだ出さない）
+  await expect(rows.nth(2)).toContainText('「曲を検索する」で、曲名やアーティスト名を変えて探してください')
+  await expect(rows.nth(2)).not.toContainText('曲名・アーティストだけで登録します')
+  await expect(page.getByLabel('知らない曲を登録する')).toHaveCount(0)
+  await expect(page.getByText('見つからない曲が1曲あります。')).toBeVisible()
+  await expect(page.getByRole('button', { name: '2曲を登録' })).toBeVisible()
+
+  // 自分で検索する。結果があるうちは、ジャケットなしでの登録は出さない
+  await page.getByRole('button', { name: '知らない曲を検索する' }).click()
+  const sheet = page.getByRole('dialog', { name: '曲を検索' })
+  const term = sheet.getByLabel('曲名・アーティスト名で検索')
+  await expect(term).toHaveValue('知らない曲 誰か')
+  await expect(sheet.getByText('見つかりませんでした。')).toBeVisible()
+  await term.fill('Cherry')
+  await sheet.getByRole('button', { name: '検索', exact: true }).click()
+  await expect(sheet.getByRole('list', { name: '検索結果' }).getByRole('button', { name: /チェリー/ })).toBeVisible()
+  await expect(sheet.getByRole('button', { name: 'この名前で登録する（ジャケットなし）' })).toHaveCount(0)
+  // 検索しても見つからないときだけ、ジャケットなしで登録できる
+  await term.fill('知らない曲')
+  await sheet.getByRole('button', { name: '検索', exact: true }).click()
+  await expect(sheet.getByText('見つかりませんでした。別の言葉で検索し直すか、ジャケットなしで登録できます。')).toBeVisible()
+  await expect(sheet.getByLabel('曲名', { exact: true })).toHaveValue('知らない曲')
+  await expect(sheet.getByLabel('アーティスト', { exact: true })).toHaveValue('誰か')
+  await sheet.getByRole('button', { name: 'この名前で登録する（ジャケットなし）' }).click()
+  await expect(sheet).toBeHidden()
+  await expect(rows.nth(2)).toContainText('ジャケットなしで登録します：知らない曲／誰か')
+  await expect(page.getByLabel('知らない曲を登録する')).toBeChecked()
+  await expect(page.getByText('見つからない曲が')).toHaveCount(0)
 
   // 貼り付けた一覧は「貼り付けた一覧（M月D日）」というフォルダにまとまる（名前は変えられる）
   const folderName = page.getByLabel('フォルダの名前')
@@ -166,8 +193,9 @@ test('英語・ローマ字表記の曲（YouTube Music の「Spitz - Topic」�
   await expect(rows.nth(1)).toContainText('アンコール')
   // そのアーティストにない曲名は、無関係な曲を選ばない
   await expect(rows.nth(2)).toContainText('見つからない')
-  await page.getByRole('button', { name: '3曲を登録' }).click()
-  await expect(page.getByText('3曲を登録し、フォルダ「English names」に3曲をまとめました')).toBeVisible()
+  // 見つからない曲は、検索し直して決めるまで登録しない
+  await page.getByRole('button', { name: '2曲を登録' }).click()
+  await expect(page.getByText('2曲を登録し、フォルダ「English names」に2曲をまとめました')).toBeVisible()
   // 登録される名前は iTunes の日本語表記
   await expect(page.getByRole('link', { name: /チェリー/ })).toBeVisible()
   await expect(page.getByRole('link', { name: /高嶺の花子さん/ })).toBeVisible()
@@ -214,4 +242,51 @@ test('手入力の曲にもリリース日を設定でき、日付の入力で�
   await page.getByRole('link', { name: 'この曲の思い出を記録する' }).click()
   await page.getByRole('button', { name: '友達の曲（2010年7月7日）' }).click()
   await expect(page.getByLabel('日付の月')).toHaveValue('7')
+})
+
+test('見つからない曲は、自分で検索して選ぶか、見つからなければ名前を直してジャケットなしで登録できる', async ({ page }) => {
+  test.setTimeout(90_000)
+  await mockItunes(page)
+  await page.goto('#/songs/import')
+  await page.getByRole('tab', { name: '曲名の一覧' }).click()
+  await page.getByPlaceholder(/チェリー \/ スピッツ/).fill('さくらんぼ / スピッツ\nなぞなぞ / 不明\n謎の曲 / 謎')
+  await page.getByRole('button', { name: '読み込む' }).click()
+  await expect(page.getByText('照合が終わりました')).toBeVisible({ timeout: 60_000 })
+  const rows = page.locator('li[data-status]')
+  await expect(rows.filter({ hasText: '見つからない' })).toHaveCount(3)
+  await expect(page.getByText('見つからない曲が3曲あります。')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'フォルダにまとめる' })).toBeDisabled()
+
+  // 検索語を変えて探し、結果から選ぶ
+  await page.getByRole('button', { name: 'さくらんぼを検索する' }).click()
+  const sheet = page.getByRole('dialog', { name: '曲を検索' })
+  await sheet.getByLabel('曲名・アーティスト名で検索').fill('スピッツ')
+  await sheet.getByRole('button', { name: '検索', exact: true }).click()
+  await sheet.getByRole('list', { name: '検索結果' }).getByRole('button', { name: /チェリー/ }).click()
+  await expect(sheet).toBeHidden()
+  await expect(rows.nth(0)).toContainText('検索して選択')
+  await expect(rows.nth(0)).toContainText('インディゴ地平線')
+  await expect(page.getByLabel('さくらんぼを登録する')).toBeChecked()
+  // 見つからなかった曲には「照合しない（曲名・アーティストで登録）」を出さない（候補が1つなら選ぶ欄も出さない）
+  await expect(page.getByLabel('さくらんぼの候補')).toHaveCount(0)
+
+  // 検索しても見つからなければ、名前を直してジャケットなしで登録する
+  await page.getByRole('button', { name: 'なぞなぞを検索する' }).click()
+  await expect(sheet.getByText('見つかりませんでした。')).toBeVisible()
+  await sheet.getByLabel('曲名', { exact: true }).fill('なぞなぞ（ライブ）')
+  await sheet.getByRole('button', { name: 'この名前で登録する（ジャケットなし）' }).click()
+  await expect(rows.nth(1)).toContainText('ジャケットなし')
+  await expect(rows.nth(1)).toContainText('ジャケットなしで登録します：なぞなぞ（ライブ）／不明')
+
+  // 検索をやめた曲は、決めていないまま（登録しない）
+  await page.getByRole('button', { name: '謎の曲を検索する' }).click()
+  await sheet.getByRole('button', { name: '閉じる' }).click()
+  await expect(rows.nth(2)).toContainText('見つからない')
+  await expect(page.getByText('見つからない曲が1曲あります。')).toBeVisible()
+  await expect(page.getByText('フォルダに入れる曲：2曲（新しく登録 2曲・登録済み 0曲）')).toBeVisible()
+
+  await page.getByRole('button', { name: '2曲を登録' }).click()
+  await expect(page.getByText(/^2曲を登録し、フォルダ「.+」に2曲をまとめました$/)).toBeVisible()
+  const songsInFolder = page.locator('ul li a[href*="#/songs/"] [class*="rowTitle"]')
+  await expect(songsInFolder).toHaveText(['チェリー', 'なぞなぞ（ライブ）'])
 })
