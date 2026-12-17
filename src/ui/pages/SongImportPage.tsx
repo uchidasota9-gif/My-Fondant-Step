@@ -1,7 +1,8 @@
 /**
  * 曲の一斉登録。
  * 1. YouTube のプレイリスト URL、または曲名の一覧から曲を読み込む
- * 2. 1曲ずつ iTunes で照合し、候補を確認する（見つからない曲は曲名・アーティストだけで登録）
+ * 2. 1曲ずつ iTunes で照合し、候補を確認する。見つからない曲は自分で検索し直し、
+ *    それでも見つからないときだけ、曲名・アーティストを直してジャケットなしで登録できる（決めるまで登録しない）
  * 3. まとめて登録する（登録済みの曲は二重に登録せず、フォルダにだけ入れる）
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -27,8 +28,10 @@ import { useArchive } from '../state/archive'
 import { useSettings } from '../state/settings'
 import f from '../styles/forms.module.css'
 import s from './SongImportPage.module.css'
+import { type SearchResolution, SongImportSearch } from './SongImportSearch'
 
-type Status = 'existing' | 'waiting' | 'searching' | MatchQuality | 'skipped' | 'error'
+/** chosen：自分で検索して選んだ／manual：自分で検索しても見つからず、ジャケットなしで登録すると決めた */
+type Status = 'existing' | 'waiting' | 'searching' | MatchQuality | 'skipped' | 'error' | 'chosen' | 'manual'
 
 const MATCH_DEPS: MatchDeps = {
   searchSongs: (term, signal) => itunesProvider.search(term, signal),
@@ -44,6 +47,10 @@ interface Row {
   choice: number
   /** フォルダに入れるか（新しい曲は登録もする。登録済みの曲はフォルダにだけ入れる） */
   include: boolean
+  /** ジャケットなしで登録するときの曲名・アーティスト（自分で直したもの） */
+  manual?: { title: string; artist: string }
+  /** 照合で見つからなかった曲（自分で検索しても見つからないときだけ、曲名・アーティストで登録できる） */
+  missing?: boolean
 }
 
 const STATUS_LABEL: Record<Status, string> = {
@@ -55,6 +62,18 @@ const STATUS_LABEL: Record<Status, string> = {
   none: '見つからない',
   skipped: '照合しない',
   error: '照合できず',
+  chosen: '検索して選択',
+  manual: 'ジャケットなし',
+}
+
+/** 見つからず、まだ決めていない曲（自分で検索し直すまで、登録もフォルダへの追加もしない） */
+function undecided(r: Row): boolean {
+  return r.status === 'none' && r.choice < 0
+}
+
+/** 「照合しない（曲名・アーティストで登録）」を選べるか */
+function nameOnlyAllowed(r: Row): boolean {
+  return !r.missing || r.status === 'manual'
 }
 
 function asMusic(c: SongCandidate): MusicInput {
@@ -66,8 +85,8 @@ function toInput(r: Row): MusicInput {
   const chosen = r.choice >= 0 ? r.candidates[r.choice] : undefined
   if (chosen) return asMusic(chosen)
   return {
-    title: r.entry.title,
-    artist: r.entry.artist,
+    title: r.manual?.title ?? r.entry.title,
+    artist: r.manual?.artist ?? r.entry.artist,
     album: '',
     source: 'manual',
     itunesTrackId: null,
@@ -77,9 +96,9 @@ function toInput(r: Row): MusicInput {
   }
 }
 
-/** フォルダに入れる曲（チェックした、登録する曲と登録済みの曲） */
+/** フォルダに入れる曲（チェックした、登録する曲と登録済みの曲。見つからず決めていない曲は除く） */
 function folderMembers(rows: Row[]): Row[] {
-  return rows.filter((r) => r.include)
+  return rows.filter((r) => r.include && !undecided(r))
 }
 
 function pastedListName(now = new Date()) {
@@ -118,6 +137,8 @@ export function SongImportPage() {
   /** 照合にかかった時間の実測（残り時間の目安に使う。英語・ローマ字の曲は問い合わせが増えるため） */
   const [pace, setPace] = useState<{ ms: number; count: number }>({ ms: 0, count: 0 })
   const [saving, setSaving] = useState(false)
+  /** 自分で検索し直している曲 */
+  const [searchKey, setSearchKey] = useState<string | null>(null)
   const controller = useRef<AbortController | null>(null)
   const rowsRef = useRef<Row[] | null>(null)
   useEffect(() => {
@@ -148,6 +169,22 @@ export function SongImportPage() {
 
   const update = (key: string, patch: Partial<Row>) =>
     setRows((cur) => cur?.map((r) => (r.entry.key === key ? { ...r, ...patch } : r)) ?? cur)
+
+  /** 自分で検索し直した結果を、その曲の行に反映する */
+  const resolve = (key: string, res: SearchResolution) => {
+    setRows(
+      (cur) =>
+        cur?.map((r) => {
+          if (r.entry.key !== key) return r
+          if (res.kind === 'manual') return { ...r, status: 'manual', choice: -1, manual: { title: res.title, artist: res.artist }, include: true }
+          const c = res.candidate
+          const candidates = [c, ...r.candidates.filter((x) => x.trackId !== c.trackId)]
+          // 選んだ曲がアプリに登録済みなら、二重に登録せずフォルダにだけ入れる
+          return { ...r, status: existingTracks.has(c.trackId) ? 'existing' : 'chosen', candidates, choice: 0, manual: undefined, include: true }
+        }) ?? cur,
+    )
+    setSearchKey(null)
+  }
 
   /** 1曲ずつ iTunes で照合する（Apple の回数制限に合わせて約3秒間隔） */
   const runMatching = async (list: Row[]) => {
@@ -194,7 +231,7 @@ export function SongImportPage() {
         // 登録済みの曲も、チェックしたまま（外していなければ）フォルダに入れる
         update(row.entry.key, { entry, status: 'existing', candidates, choice: 0 })
       } else {
-        update(row.entry.key, { entry, status: quality, candidates, choice: best ? 0 : -1 })
+        update(row.entry.key, { entry, status: quality, candidates, choice: best ? 0 : -1, missing: quality === 'none' })
       }
     }
     setMatching(false)
@@ -301,8 +338,10 @@ export function SongImportPage() {
   if (rows) {
     const done = rows.filter((r) => !['waiting', 'searching'].includes(r.status)).length
     const remaining = rows.filter((r) => r.status === 'waiting').length
-    const count = rows.filter((r) => r.include && r.status !== 'existing').length
     const members = folderMembers(rows)
+    const count = members.filter((r) => r.status !== 'existing').length
+    const undecidedCount = rows.filter(undecided).length
+    const searching = searchKey ? rows.find((r) => r.entry.key === searchKey) : undefined
     const existingIn = members.length - count
     const targetFolder = folderChoice === 'new' ? undefined : folders.find((x) => x.id === folderChoice)
     // 新しく登録する曲がなく、すべて選んだフォルダに入っているなら、押しても何も変わらない
@@ -360,19 +399,26 @@ export function SongImportPage() {
           <ul className={s.list}>
             {rows.map((r) => {
               const locked = r.status === 'existing'
+              const open = undecided(r)
+              const finished = !['waiting', 'searching'].includes(r.status)
               // 登録済みの曲は、アプリに入っている曲そのものを見せる（フォルダに入るのはこの曲）
               const known = locked ? archive.musicById.get(knownMusicId(r) ?? '') : undefined
               const chosen = known ? null : r.choice >= 0 ? r.candidates[r.choice] : null
               return (
                 <li key={r.entry.key} className={s.row} data-status={r.status} data-excluded={!r.include || undefined}>
-                  <label className={s.check}>
-                    <input
-                      type="checkbox"
-                      checked={r.include}
-                      onChange={(e) => update(r.entry.key, { include: e.target.checked })}
-                      aria-label={locked ? `${r.entry.title}をフォルダに入れる` : `${r.entry.title}を登録する`}
-                    />
-                  </label>
+                  {open ? (
+                    // 見つからず決めていない曲は、検索して決めるまでチェックを出さない
+                    <span className={s.check} aria-hidden="true" />
+                  ) : (
+                    <label className={s.check}>
+                      <input
+                        type="checkbox"
+                        checked={r.include}
+                        onChange={(e) => update(r.entry.key, { include: e.target.checked })}
+                        aria-label={locked ? `${r.entry.title}をフォルダに入れる` : `${r.entry.title}を登録する`}
+                      />
+                    </label>
+                  )}
                   <div className={s.body}>
                     <div className={s.source}>
                       {r.entry.title}
@@ -412,16 +458,30 @@ export function SongImportPage() {
                           </span>
                         </span>
                       </div>
+                    ) : open ? (
+                      <p className={s.openNote}>
+                        iTunes で見つかりませんでした。「曲を検索する」で、曲名やアーティスト名を変えて探してください（決めるまで登録しません）
+                      </p>
                     ) : (
-                      !['waiting', 'searching'].includes(r.status) &&
-                      !locked && <p className={s.manualNote}>曲名・アーティストだけで登録します（ジャケットなし）</p>
+                      finished &&
+                      !locked && (
+                        <p className={s.manualNote}>
+                          {r.manual
+                            ? `ジャケットなしで登録します：${r.manual.title}${r.manual.artist ? `／${r.manual.artist}` : ''}`
+                            : '曲名・アーティストだけで登録します（ジャケットなし）'}
+                        </p>
+                      )
                     )}
-                    {r.candidates.length > 0 && !locked && (
+                    {r.candidates.length > (nameOnlyAllowed(r) || r.choice < 0 ? 0 : 1) && !locked && (
                       <select
                         className={`${f.select} ${s.choice}`}
                         aria-label={`${r.entry.title}の候補`}
                         value={r.choice}
-                        onChange={(e) => update(r.entry.key, { choice: Number(e.target.value) })}
+                        onChange={(e) => {
+                          const choice = Number(e.target.value)
+                          // 見つからない曲で候補を選んだら、その曲に決めたことにする
+                          update(r.entry.key, r.status === 'none' && choice >= 0 ? { choice, status: 'chosen' } : { choice })
+                        }}
                       >
                         {r.candidates.map((c, i) => (
                           <option key={c.trackId} value={i}>
@@ -429,8 +489,23 @@ export function SongImportPage() {
                             {c.album ? `（${c.album}）` : ''}
                           </option>
                         ))}
-                        <option value={-1}>照合しない（曲名・アーティストで登録）</option>
+                        {nameOnlyAllowed(r) ? (
+                          <option value={-1}>照合しない（曲名・アーティストで登録）</option>
+                        ) : (
+                          // 見つからなかった曲は、自分で検索しても見つからないときだけジャケットなしで登録できる
+                          r.choice < 0 && <option value={-1}>候補から選ぶか、検索してください</option>
+                        )}
                       </select>
+                    )}
+                    {finished && !locked && (
+                      <button
+                        type="button"
+                        className={`${open ? f.button : f.ghost} ${f.small} ${s.searchButton}`}
+                        aria-label={`${r.entry.title}を検索する`}
+                        onClick={() => setSearchKey(r.entry.key)}
+                      >
+                        {open ? '曲を検索する' : '別の曲を検索'}
+                      </button>
                     )}
                   </div>
                 </li>
@@ -443,6 +518,11 @@ export function SongImportPage() {
             フォルダに入れる曲：{members.length}曲
             {members.length > 0 && `（新しく登録 ${count}曲・登録済み ${existingIn}曲）`}
           </p>
+          {undecidedCount > 0 && (
+            <p className={s.undecided}>
+              見つからない曲が{undecidedCount}曲あります。「曲を検索する」で決めるまで、登録もフォルダへの追加もしません。
+            </p>
+          )}
           <button
             type="button"
             className={f.ghost}
@@ -458,6 +538,15 @@ export function SongImportPage() {
             {saving ? '登録しています…' : count ? `${count}曲を登録` : allInFolder ? 'すべてフォルダに入っています' : 'フォルダにまとめる'}
           </button>
         </div>
+        {searching && (
+          <SongImportSearch
+            key={searching.entry.key}
+            entry={searching.entry}
+            registeredTracks={existingTracks}
+            onResolve={(res) => resolve(searching.entry.key, res)}
+            onClose={() => setSearchKey(null)}
+          />
+        )}
       </div>
     )
   }
